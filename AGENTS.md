@@ -48,8 +48,6 @@ $adb = "$HOME\AppData\Local\Android\Sdk\platform-tools\adb.exe"
 & $adb -s emulator-5554 shell getprop sys.boot_completed   # repeat until it prints 1
 & $adb -s emulator-5554 install -r app\build\outputs\apk\debug\app-debug.apk
 & $adb -s emulator-5554 shell am start -n com.hive.hiragana/.MainActivity
-# Close it before starting the other one.
-& $adb -s emulator-5554 emu kill
 ```
 
 To click through screens and take screenshots, use `ui.sh` from Git Bash (its header lists every step):
@@ -57,10 +55,15 @@ To click through screens and take screenshots, use `ui.sh` from Git Bash (its he
 bash ~/AndroidPhones/ui.sh pixel tap:Writing wait:2 shot:library texts
 ```
 
-Check UI changes on both phones, in light and dark (Options sheet → Appearance), at font scale 1.0 and 1.3: `adb -s <serial> shell settings put system font_scale 1.3`. Set it back to 1.0 afterwards.
+Check UI changes on both phones, in light and dark (Options sheet → Appearance), at font scale 1.0 and 1.3: `bash ~/AndroidPhones/ui.sh pixel "sh:settings put system font_scale 1.3"`. Set it back to 1.0 afterwards.
+
+When you're done with a phone, and always before starting the other one, close it (`adb` isn't on PATH, so use `$adb` from above):
+```powershell
+& $adb -s emulator-5554 emu kill
+```
 
 - `uiautomator` sees nothing while the loading spinner is up. Right after a phone restarts, loading can take 20+ seconds, so wait and retry.
-- "System UI isn't responding" is the phone being short of memory, not the app: `adb -s <serial> reboot`.
+- "System UI isn't responding" is the phone being short of memory, not the app: `& $adb -s <serial> reboot`.
 - A black app screen whose buttons still respond was seen once (2026-12-25), cleared by restarting the app, and could not be reproduced. Report it if it returns.
 - The emulator can't show S Pen pressure, palm rejection or Samsung's One UI behavior.
 
