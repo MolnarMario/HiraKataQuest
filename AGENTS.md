@@ -45,11 +45,11 @@ $phone = 'Pixel_7'; $serial = 'emulator-5554'   # S26 Ultra: 'Galaxy_S26_Ultra' 
 $adb = "$HOME\AppData\Local\Android\Sdk\platform-tools\adb.exe"   # adb isn't on PATH
 # Start the phone. The window opens at real-life size; the desktop shortcuts do the same.
 powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\AndroidPhones\phone.ps1" -Phone $phone
-& $adb -s $serial wait-for-device
-while ((& $adb -s $serial shell getprop sys.boot_completed) -ne '1') { Start-Sleep 2 }
+$giveUp = (Get-Date).AddMinutes(3)
+while ((& $adb -s $serial shell getprop sys.boot_completed 2>$null) -ne '1' -and (Get-Date) -lt $giveUp) { Start-Sleep 2 }
 & $adb -s $serial install -r app\build\outputs\apk\debug\app-debug.apk
 if ($LASTEXITCODE -eq 0) { & $adb -s $serial shell am start -n com.hive.hiragana/.MainActivity }
-else { 'INSTALL FAILED: the phone still has the old build, so do not test it' }
+else { "INSTALL FAILED on ${phone}: it did not start, or it still has the old build. Do not test it." }
 ```
 
 To click through screens and take screenshots, use `ui.sh` from Git Bash (its header lists every step). Its first argument is `pixel` or `s26`, whichever phone is open:
