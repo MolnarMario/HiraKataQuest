@@ -49,10 +49,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.hive.hiragana.domain.model.AppMode
+import com.hive.hiragana.domain.model.HiraganaCharacter
 import com.hive.hiragana.presentation.components.ConceptInfo
 import com.hive.hiragana.presentation.components.ConceptInfoIcon
 import com.hive.hiragana.presentation.components.KanaOverviewButton
 import com.hive.hiragana.presentation.components.PrintFontFamily
+import com.hive.hiragana.presentation.components.StrokesGlyph
 
 /**
  * The full gojūon (hiragana then katakana, no spaces) used as the opening
@@ -85,6 +87,9 @@ private val ShortRegionHeight: Dp = 480.dp
 @Composable
 fun OpeningScreen(
     onPick: (AppMode) -> Unit,
+    // き for the Writing card, drawn from its strokes. The Reading card prints
+    // the same kana, so the two cards differ by skill and not by script.
+    handwrittenSpecimen: HiraganaCharacter?,
     beginnerMode: Boolean = false,
     onSetBeginnerMode: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -138,7 +143,7 @@ fun OpeningScreen(
                             onClick = { onPick(AppMode.READING) },
                         ) {
                             Text(
-                                text = "あ",
+                                text = "き",
                                 fontFamily = PrintFontFamily,
                                 fontSize = 52.sp,
                                 fontWeight = FontWeight.Medium,
@@ -152,13 +157,17 @@ fun OpeningScreen(
                             onClick = { onPick(AppMode.WRITING) },
                         ) {
                             StrokeGuideCross()
-                            Text(
-                                text = "ア",
-                                fontFamily = PrintFontFamily,
-                                fontSize = 52.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                            handwrittenSpecimen?.let { kana ->
+                                StrokesGlyph(
+                                    strokes = kana.strokes,
+                                    viewBox = kana.viewBox,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    strokeWidth = 4.dp,
+                                    modifier = Modifier.size(
+                                        with(LocalDensity.current) { 68.sp.toDp() }.coerceAtMost(88.dp),
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
@@ -264,7 +273,7 @@ private fun TitleBlock() {
     )
     Spacer(modifier = Modifier.height(8.dp))
     Text(
-        text = "249 characters. Two ways in.",
+        text = "Read and write hiragana and katakana.",
         style = MaterialTheme.typography.bodyLarge,
         fontWeight = FontWeight.Medium,
         lineHeight = 21.sp,
@@ -354,9 +363,9 @@ private fun BeginnerModeRow(
 /**
  * A mode-picker card: a fixed-width specimen panel (leading, full card
  * height, clipped by the card's own rounded shape) beside a title + body text
- * block. [specimen] renders the printed glyph (and, for Writing, its dashed
- * stroke-guide backdrop) — always real text/vector drawing, never a bundled
- * image.
+ * block. [specimen] renders the kana (printed for Reading; handwritten over a
+ * dashed stroke guide for Writing) — always real text/vector drawing, never a
+ * bundled image.
  */
 @Composable
 private fun ModeCard(

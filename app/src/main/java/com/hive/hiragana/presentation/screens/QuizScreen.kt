@@ -62,6 +62,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -84,6 +85,7 @@ import com.hive.hiragana.drawing.canvas.BrushEffect
 import com.hive.hiragana.drawing.canvas.CanvasState
 import com.hive.hiragana.domain.audio.VoiceStatus
 import com.hive.hiragana.presentation.components.AnimatedStrokePreview
+import com.hive.hiragana.presentation.components.AnnounceVerdict
 import com.hive.hiragana.presentation.components.AutoShrinkText
 import com.hive.hiragana.presentation.components.ChoiceRow
 import com.hive.hiragana.presentation.components.CustomMnemonicStore
@@ -96,10 +98,12 @@ import com.hive.hiragana.presentation.components.SettingsSwitchRow
 import com.hive.hiragana.presentation.components.MissedChoice
 import com.hive.hiragana.presentation.components.SpentOptionRows
 import com.hive.hiragana.presentation.components.StudyProgressBar
+import com.hive.hiragana.presentation.components.confirmHaptic
 import com.hive.hiragana.presentation.components.mainActionColors
 import com.hive.hiragana.presentation.components.qualityBand
 import com.hive.hiragana.presentation.components.PronunciationButton
 import com.hive.hiragana.presentation.components.fontScaleFraction
+import com.hive.hiragana.presentation.components.rejectHaptic
 import com.hive.hiragana.presentation.components.toNonScalingSp
 import com.hive.hiragana.presentation.components.PrintDivergenceBadge
 import com.hive.hiragana.presentation.components.SpecialKanaBadge
@@ -807,8 +811,11 @@ private fun ReadingQuizRunning(
         readingOptions(current.subtitle.orEmpty(), quiz.items.mapNotNull { it.subtitle }, quiz.index + 7)
     }
 
+    val view = LocalView.current
     fun finish() {
-        onReadingResult(romajiOk == true && (!needMeaning || meaningOk == true))
+        val correct = romajiOk == true && (!needMeaning || meaningOk == true)
+        if (correct) view.confirmHaptic() else view.rejectHaptic()
+        onReadingResult(correct)
     }
 
     // Typing ergonomics, mirroring the reading flashcard: the answer field and
@@ -1205,8 +1212,10 @@ private fun ReadingRevealContent(
     // a gentle red streak-broken line when wrong), falling back to the plain
     // verdict when there is no streak message. One line: a second would push the
     // badges out of the reveal reserve.
+    val verdict = streakMessage ?: if (allOk) "Correct!" else "Not quite"
+    AnnounceVerdict(verdict)
     AutoShrinkText(
-        text = streakMessage ?: if (allOk) "Correct!" else "Not quite",
+        text = verdict,
         style = MaterialTheme.typography.titleMedium,
         color = if (allOk) correctColor(LocalKanaColors.current.isDark) else MaterialTheme.colorScheme.error,
     )
@@ -2136,14 +2145,11 @@ private fun ReadingSummaryRow(
 
 /**
  * Score-cutoff editor for the writing summary's "retake the ones that need
- * work" button: a numeric box flanked by −/+ steppers, with a 70 quick-pick
- * chip on the LEFT and a 90 on the RIGHT — the whole cluster horizontally
- * centered. Typing works the other way; a chip jumps straight to it. Clamps to
- * 1..99 (a whole number under a perfect 100) and snaps the box back. Wrapped in
- * a centered [FlowRow] so the chips flow onto a second (still-centered) line if
- * a large font scale makes the single line too wide for a narrow screen.
+ * work" button: a numeric box flanked by −/+ steppers, with the 70 and 90
+ * quick picks together on the row below, all centered. Clamps to 1..99 (a whole
+ * number under a perfect 100) and snaps the box back.
  */
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QuizScoreThresholdStepper(
     value: Int,
@@ -2155,22 +2161,12 @@ private fun QuizScoreThresholdStepper(
     LaunchedEffect(value) {
         if (text.toIntOrNull() != value) text = value.toString()
     }
-    FlowRow(
+    Column(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // 70 quick-pick on the left of the centered stepper.
-        FilterChip(
-            modifier = Modifier.align(Alignment.CenterVertically),
-            selected = value == 70,
-            onClick = { onValueChange(clamp(70)) },
-            label = { Text("70") },
-        )
-        // The − [value] + stepper stays one unbreakable unit so it never splits
-        // across a wrap.
         Row(
-            modifier = Modifier.align(Alignment.CenterVertically),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -2208,12 +2204,14 @@ private fun QuizScoreThresholdStepper(
                 Text(text = "+", style = MaterialTheme.typography.titleMedium)
             }
         }
-        // 90 quick-pick on the right of the centered stepper.
-        FilterChip(
-            modifier = Modifier.align(Alignment.CenterVertically),
-            selected = value == 90,
-            onClick = { onValueChange(clamp(90)) },
-            label = { Text("90") },
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(70, 90).forEach { pick ->
+                FilterChip(
+                    selected = value == pick,
+                    onClick = { onValueChange(pick) },
+                    label = { Text("$pick") },
+                )
+            }
+        }
     }
 }

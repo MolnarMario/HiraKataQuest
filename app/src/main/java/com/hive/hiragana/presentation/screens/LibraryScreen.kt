@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -691,6 +692,11 @@ fun LibraryScreen(
                 onToggleView = { onSetGridView(!isGridView) },
                 appMode = appMode,
                 activeScript = activeScript,
+                searchHint = when (selectedTab) {
+                    0 -> "Kana or romaji"
+                    1 -> "Kana, romaji or meaning"
+                    else -> "Set name"
+                },
             )
 
             // A full-width TabRow (equal thirds spanning the whole width) — a
@@ -930,13 +936,20 @@ fun LibraryScreen(
                         }
                     }
 
-                    item {
-                        Text(
-                            text = "Tap anything to practice it freely.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
+                    val hasRows = if (selectedTab == 0) {
+                        filteredCharacters.isNotEmpty()
+                    } else {
+                        filteredWords.isNotEmpty()
+                    }
+                    if (hasRows) {
+                        item {
+                            Text(
+                                text = "Tap anything to practice it freely.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -1046,6 +1059,7 @@ private fun LibraryTopBar(
     onToggleView: () -> Unit,
     appMode: AppMode,
     activeScript: Script,
+    searchHint: String,
 ) {
     // No windowInsets override: the routing Box in PracticeScreen pads by
     // safeDrawing and CONSUMES those insets, so the app bar's default insets
@@ -1093,8 +1107,9 @@ private fun LibraryTopBar(
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (query.isEmpty()) {
                                 Text(
-                                    text = "Search",
+                                    text = searchHint,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1712,14 +1727,18 @@ private fun DrawScope.drawQuizGlyph(color: Color) {
 
 /** A hand-drawn 2×2-squares glyph for the chart-view toggle (same convention). */
 private fun DrawScope.drawGridViewGlyph(color: Color) {
-    val gap = size.minDimension * 0.16f
-    val cell = (size.minDimension - gap) / 2f
+    // Same margin as the Material icons beside it, which leave 3 of their 24
+    // units empty on every side.
+    val inset = size.minDimension * 0.125f
+    val side = size.minDimension - inset * 2f
+    val gap = side * 0.16f
+    val cell = (side - gap) / 2f
     val radius = CornerRadius(cell * 0.28f, cell * 0.28f)
     for (row in 0..1) {
         for (col in 0..1) {
             drawRoundRect(
                 color = color,
-                topLeft = Offset(col * (cell + gap), row * (cell + gap)),
+                topLeft = Offset(inset + col * (cell + gap), inset + row * (cell + gap)),
                 size = Size(cell, cell),
                 cornerRadius = radius,
             )
@@ -1778,13 +1797,15 @@ private fun CharacterChart(
                     }
                 }
             }
-            item {
-                Text(
-                    text = "Tap any cell to practice it freely.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
+            if (characters.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Tap any cell to practice it freely.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
             }
         }
     }
@@ -2231,15 +2252,16 @@ private fun NoMatchesMessage(query: String, what: String) {
 
 /** Character-row subtitle: stroke count, plus a compact quality summary once scored. */
 private fun characterSubtitle(strokeCount: Int, summary: CharacterScoreSummary?): String {
-    val base = "$strokeCount strokes"
+    val base = if (strokeCount == 1) "1 stroke" else "$strokeCount strokes"
     val avg = summary.avgScore() ?: return base
     val best = summary.bestScore()
     return if (best != null) "$base · avg $avg · best $best" else "$base · avg $avg"
 }
 
 /**
- * One tappable row: the glyph (or word kana) large on the left, name and
- * detail in the middle; the whole row is tinted by score when scored.
+ * One tappable row: the glyph (or word kana) large on the left, or above the
+ * rest when the word is long; then name and detail. The whole row is tinted by
+ * score when scored.
  */
 @Composable
 private fun LibraryRow(
@@ -2257,54 +2279,75 @@ private fun LibraryRow(
     val cardColors = score?.let {
         CardDefaults.cardColors(containerColor = scoreSpectrumColor(it, LocalKanaColors.current.isDark))
     } ?: CardDefaults.cardColors()
+    val glyphStyle = MaterialTheme.typography.headlineMedium
+    // A long word's kana would squeeze its meaning down to nothing, so it gets
+    // a line of its own. Kana are one em wide, so the width needs no measuring.
+    val rowWidth = LocalConfiguration.current.screenWidthDp.dp - 64.dp
+    val glyphWidth = with(LocalDensity.current) { (glyphStyle.fontSize * glyph.length).toDp() }
+    val stacked = glyphWidth > rowWidth * 0.42f
+    val kana: @Composable () -> Unit = {
+        Text(
+            text = glyph,
+            style = if (glyphWidth > rowWidth) {
+                // The longest words shrink a little rather than wrap one kana.
+                glyphStyle.copy(
+                    fontSize = glyphStyle.fontSize * (rowWidth / glyphWidth * 0.98f).coerceAtLeast(0.7f),
+                )
+            } else {
+                glyphStyle
+            },
+            fontFamily = PrintFontFamily,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+    }
     Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(
-                text = glyph,
-                style = MaterialTheme.typography.headlineMedium,
-                fontFamily = PrintFontFamily,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                // A muted third line for secondary info (e.g. reading-progress
-                // stats under a word's romaji in Reading mode), shown only when
-                // provided so Writing-mode rows keep their two-line shape.
-                if (detail != null) {
+            if (stacked) kana()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (!stacked) kana()
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = detail,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    // A muted third line for secondary info (e.g. reading-progress
+                    // stats under a word's romaji in Reading mode), shown only when
+                    // provided so Writing-mode rows keep their two-line shape.
+                    if (detail != null) {
+                        Text(
+                            text = detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-            }
-            if (showPronunciation) {
-                PronunciationButton(
-                    glyph = glyph,
-                    status = ttsStatus,
-                    onSpeak = onSpeak,
-                )
+                if (showPronunciation) {
+                    PronunciationButton(
+                        glyph = glyph,
+                        status = ttsStatus,
+                        onSpeak = onSpeak,
+                    )
+                }
             }
         }
     }
@@ -2963,7 +3006,8 @@ private fun SelectableGridCell(
             .clip(RoundedCornerShape(8.dp))
             .background(container)
             .border(1.5.dp, outline, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
+            // A checkbox to a screen reader, like the list rows.
+            .toggleable(value = selected, role = Role.Checkbox) { onClick() },
     ) {
         Column(
             modifier = Modifier
@@ -3196,7 +3240,8 @@ private fun SelectableChartCell(
             .clip(RoundedCornerShape(8.dp))
             .background(container)
             .border(1.5.dp, outline, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
+            // A checkbox to a screen reader, like the list rows.
+            .toggleable(value = selected, role = Role.Checkbox) { onClick() },
     ) {
         Column(
             modifier = Modifier
@@ -3415,7 +3460,16 @@ private fun SetsTabContent(
                     // One-tap: a Word set of everything whose kana you've already
                     // mastered (85+ in writing AND reading).
                     DropdownMenuItem(
-                        text = { Text("From my strong kana") },
+                        text = {
+                            Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                                Text("From my strong kana")
+                                Text(
+                                    text = "Words whose kana all score 85+ in reading and writing",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
                         onClick = {
                             newExpanded = false
                             onGenerateStrongKanaSet()

@@ -166,7 +166,9 @@ fun ScoringInfoDialog(onDismiss: () -> Unit) {
                 Text(
                     text = "Every score is measured from what you drew, so ink " +
                         "that isn't the character scores near zero. Scores are " +
-                        "advice only and never lock or gate anything.",
+                        "advice only and never lock or gate anything. In a quiz, " +
+                        "your result uses the score at submission; the handwriting " +
+                        "check can still adjust the score in your Library afterwards.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

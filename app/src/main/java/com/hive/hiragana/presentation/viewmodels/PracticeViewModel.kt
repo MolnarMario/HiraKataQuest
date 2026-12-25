@@ -462,9 +462,11 @@ data class PracticeUiState(
 
     /**
      * "character 12 of 73" / "word 20 of 84" for the item currently in FREE
-     * practice — the item's 1-based position in the active script's ordered
-     * deck (characters) or word list, and that list's size. Null outside FREE
-     * or when the item isn't in the current scope (so nothing misleading shows).
+     * practice — its 1-based position in the queue Next steps through, which is
+     * the script's deck or word list for a Library item and the set's own
+     * members for a practice set. A lone word with no queue is placed in the
+     * scoped word list. Null outside FREE or when the item isn't in scope (so
+     * nothing misleading shows).
      * A sheet that won't be scored says so ("character 12 of 73 · not scored").
      */
     val practicePositionLabel: String?
@@ -481,14 +483,13 @@ data class PracticeUiState(
         get() {
             if (phase != SessionPhase.FREE) return null
             freeWord?.let { word ->
+                if (freeWords.isNotEmpty()) return "word ${currentIndex + 1} of ${freeWords.size}"
                 val words = activeScriptWords
                 val i = words.indexOfFirst { it.kana == word.kana }
                 return if (i >= 0) "word ${i + 1} of ${words.size}" else null
             }
-            val glyph = currentCharacter?.character ?: return null
-            val deck = activeScriptCharacters
-            val i = deck.indexOfFirst { it.character == glyph }
-            return if (i >= 0) "character ${i + 1} of ${deck.size}" else null
+            if (currentCharacter == null) return null
+            return "character ${currentIndex + 1} of ${freeCharacters.size}"
         }
 
     /** The saved set with [setId], or null for the default (active-script) source. */
@@ -811,7 +812,7 @@ class PracticeViewModel(
         _uiState.update { it.copy(updateState = UpdateState.Idle) }
     }
 
-    /** Don't offer this specific version again ("Skip"). */
+    /** Don't offer this specific version again ("Skip this version"). */
     fun skipUpdate() {
         pendingUpdate?.let { settingsRepository.setSkippedUpdateVersion(it.versionName) }
         _uiState.update { it.copy(updateState = UpdateState.Idle) }
@@ -894,7 +895,7 @@ class PracticeViewModel(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = "Failed to load characters: ${error.message}",
+                        errorMessage = "Couldn't load the library",
                     )
                 }
             }

@@ -537,6 +537,11 @@ private fun MnemonicSection(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Text(
+                text = "Tap another hint to use it",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             others.forEach { candidate ->
                 val isCustom = candidate.keyword in customTitles
                 Surface(

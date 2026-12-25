@@ -1290,6 +1290,46 @@ class PracticeViewModelTest {
         assertEquals("うえ", vm.uiState.value.freeWord?.kana)
     }
 
+    /** A Library item counts through the script's deck or word list. */
+    @Test
+    fun `position label counts a library item through its list`() = runTest(dispatcher) {
+        val second = VocabularyWord.fromKana(kana = "うえ", meaning = "up")
+        val vm = buildViewModel(words = listOf(aiWord(), second))
+        advanceUntilIdle()
+
+        vm.practiceCharacter(deck()[1])
+        assertEquals("character 2 of 2", vm.uiState.value.practicePositionLabel)
+
+        vm.practiceWord(second)
+        assertEquals("word 2 of 2", vm.uiState.value.practicePositionLabel)
+
+        // Not in the list, so there is no position to give.
+        vm.practiceWord(VocabularyWord.fromKana(kana = "いう", meaning = "say"))
+        assertNull(vm.uiState.value.practicePositionLabel)
+    }
+
+    /** A practice set counts through its own members, not the whole deck. */
+    @Test
+    fun `position label counts through a practice set`() = runTest(dispatcher) {
+        val second = VocabularyWord.fromKana(kana = "うえ", meaning = "up")
+        val sets = FakePracticeSetRepository()
+        val characterSet = sets.createSet("い", PracticeSetType.CHARACTERS, Script.HIRAGANA, listOf("い"))
+        val wordSet = sets.createSet("up", PracticeSetType.WORDS, Script.HIRAGANA, listOf("うえ"))
+        val bothWords = sets.createSet("both", PracticeSetType.WORDS, Script.HIRAGANA, listOf("うえ", "あい"))
+        val vm = buildViewModel(words = listOf(aiWord(), second), practiceSetRepository = sets)
+        advanceUntilIdle()
+
+        vm.practiceSet(characterSet)
+        assertEquals("character 1 of 1", vm.uiState.value.practicePositionLabel)
+
+        vm.practiceSet(wordSet)
+        assertEquals("word 1 of 1", vm.uiState.value.practicePositionLabel)
+
+        vm.practiceSet(bothWords)
+        vm.advanceToNextCharacter()
+        assertEquals("word 2 of 2", vm.uiState.value.practicePositionLabel)
+    }
+
     /** The position line says "not scored" exactly on the sheets that never score. */
     @Test
     fun `position label says when a sheet is not scored`() = runTest(dispatcher) {

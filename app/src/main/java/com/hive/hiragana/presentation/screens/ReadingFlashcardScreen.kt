@@ -31,7 +31,16 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.intl.LocaleList
+import com.hive.hiragana.presentation.components.AnnounceVerdict
 import com.hive.hiragana.presentation.components.StudyProgressBar
+import com.hive.hiragana.presentation.components.confirmHaptic
+import com.hive.hiragana.presentation.components.rejectHaptic
 import com.hive.hiragana.presentation.theme.LocalKanaColors
 import com.hive.hiragana.presentation.theme.correctColor
 import com.hive.hiragana.presentation.theme.practiceMissColor
@@ -286,16 +295,22 @@ fun ReadingFlashcardScreen(
         }
     }
 
+    val view = LocalView.current
+    fun reveal(correct: Boolean) {
+        if (correct) view.confirmHaptic() else view.rejectHaptic()
+        onReveal(correct)
+    }
+
     // Reveal once the reading is answered and no meaning is owed — covers both
     // the meaning-off path and turning the toggle off mid-card.
     LaunchedEffect(readingOk, needMeaning, state.revealed) {
-        if (readingOk != null && !needMeaning && !state.revealed) onReveal(readingOk == true)
+        if (readingOk != null && !needMeaning && !state.revealed) reveal(readingOk == true)
     }
 
     // Answer the reading step; the effect above reveals when no meaning is owed.
     fun answerReading(correct: Boolean) { readingOk = correct }
     // Answer the meaning step and reveal the card.
-    fun answerMeaning(correct: Boolean) { meaningOk = correct; onReveal(readingOk == true && correct) }
+    fun answerMeaning(correct: Boolean) { meaningOk = correct; reveal(readingOk == true && correct) }
 
     Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         // The activity is windowSoftInputMode=adjustResize, so the window shrinks
@@ -447,13 +462,16 @@ fun ReadingFlashcardScreen(
                                 verticalArrangement = Arrangement.spacedBy(gap, Alignment.Bottom),
                             ) {
                                 if (state.revealed) {
+                                val verdict = state.streakMessage
+                                    ?: if (allOk) "Correct!" else "Not quite"
+                                AnnounceVerdict(verdict)
                                 AutoShrinkText(
                                     // The streak encouragement is the headline; a
                                     // gentle amber streak-broken line stands in for
                                     // "Not quite" (practice is low-stakes). One
                                     // line: a second pushed the badges out of the
                                     // reserve (360dp, font 1.3).
-                                    text = state.streakMessage ?: if (allOk) "Correct!" else "Not quite",
+                                    text = verdict,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = if (allOk) {
                                         correctColor(LocalKanaColors.current.isDark)
@@ -798,7 +816,12 @@ internal fun FlashcardGlyph(
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
-            .height(with(density) { bounds.height().toDp() }),
+            .height(with(density) { bounds.height().toDp() })
+            // The glyph itself, marked Japanese so a screen reader picks the
+            // right voice. Never the romaji or meaning: those are the answer.
+            .semantics {
+                text = AnnotatedString(glyph, SpanStyle(localeList = LocaleList("ja")))
+            },
     ) {
         paint.color = inkColor.toArgb()
         drawIntoCanvas { canvas ->
