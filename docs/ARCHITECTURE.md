@@ -495,8 +495,9 @@ MainActivity.setContent
                │  │                 completed strokes → active stroke
                │  │     input: pointerInteropFilter → StrokeCapture
                │  └─ score overlay (advisory, floats over the sheet):
-               │        whole word → WordScoreChips (TopCenter) + WordAverageCard
-               │                     (BottomCenter), keyed on lastWordScores
+               │        whole word → WordScoreChips (header strip) + WordCoachingList
+               │                     (below the squares) + WordAverageCard (footer),
+               │                     keyed on lastWordScores
                │        single glyph → ScoreFeedbackCard (TopCenter), keyed on lastScore
                └─ action bar               weight(0.10f)   ── bottom 10%
                   └─ FreePracticeActionBar (the only bar since 2026-07-05; two-step,
@@ -694,7 +695,8 @@ engine:
     ViewModel's `pendingCells`). It scores each `KanaUnits` unit geometry-only, persists
     one `practice_history` row per kana **plus** a word-level average row, and sets the
     transient `PracticeUiState.lastWordScores: List<WordUnitScore>?` / `lastWordAverage:
-    Int?` that drive `WordScoreChips` (above the canvas) + `WordAverageCard` (below). Both
+    Int?` that drive `WordScoreChips` (above the squares), `WordCoachingList` (below them) +
+    `WordAverageCard` (footer). Both
     are reset wherever `lastScore` is, and are mutually exclusive with the single-glyph
     `lastScore`/`lastScoredCharacter`.
   - **Grading Off ⇒ no recording.** When `scoringMode == ScoringMode.OFF`, both
@@ -943,7 +945,7 @@ than added to the counted `domain`/`data`/`presentation` core tables below.
 
 | File | Responsibility |
 |---|---|
-| `presentation/theme/Color.kt` | Palette: brand vermilion, fixed "paper" canvas colors, grade button colors including Phase 3's `GradeAgainContainer`/`GradeAgainContent`. |
+| `presentation/theme/Color.kt` | Palette: the launcher icon's flag red, cool grays, fixed "paper" canvas colors, grade button colors including Phase 3's `GradeAgainContainer`/`GradeAgainContent`. |
 | `presentation/theme/Type.kt` | `HiraganaTypography` (76.sp `displayLarge` for the guide glyph, etc.). |
 | `presentation/theme/Theme.kt` | `HiraganaTheme` Material 3 wrapper; light + dark color schemes via `isSystemInDarkTheme()`. |
 | `presentation/viewmodels/PracticeViewModel.kt` | Phase 3 session state machine (`SessionPhase`, `PracticeUiState` via `StateFlow`): generates/walks a `StudySession`, routes grading through `SrsScheduler`, persists progress/unlocks, companion `Factory`. Post-Phase-3 API: `startNextSession()`, `openLibrary()`/`goToOpening()`, `practiceCharacter(char)`, `practiceWord(word)`, `retrySession()`. FREE two-step: `freeSubmit()` / `freeRetry()` / `advanceToNextCharacter()`. Private scoring pass `recordAttempt` (single glyph, gated to a 1×1 cell) / `recordWordAttempt` (per-kana via `StrokeAttribution`); both skip persistence when scoring is `OFF`. Practice sets: observes `observeSets()` into `practiceSets`; `savePracticeSet`/`updatePracticeSetMembers`/`renamePracticeSet`/`deletePracticeSet`, `practiceSet(id)` (FREE over a set, WORDS sets driving `freeWords`), `openQuiz(setId?)`/`setQuizSource(setId?)`/`buildQuizPool` (word-or-character `QuizItem` pool); `closeQuiz()` raises the `pendingOpenSetsManager` one-shot for set-launched quizzes, cleared by `consumeOpenSetsManager()`. |

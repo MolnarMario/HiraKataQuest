@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hive.hiragana.domain.model.CharacterForm
@@ -38,6 +40,7 @@ import com.hive.hiragana.domain.model.PracticeLayout
 import com.hive.hiragana.domain.scoring.CellRect
 import com.hive.hiragana.drawing.canvas.BrushEffect
 import com.hive.hiragana.drawing.canvas.CanvasState
+import com.hive.hiragana.drawing.canvas.SheetGrid
 import com.hive.hiragana.drawing.canvas.drawGhostCharacter
 import com.hive.hiragana.drawing.canvas.drawGhostStrokes
 import com.hive.hiragana.drawing.canvas.drawPracticeGrid
@@ -54,6 +57,60 @@ private val CellGap = 10.dp
 
 /** Gap between repetition slots — wider than [CellGap] so each copy of a word reads as a group. */
 private val SlotGap = 18.dp
+
+/** Gap between the writing squares and the notes below them. */
+private val NotesGap = 10.dp
+
+/** Where the writing squares sit on the canvas, in px. */
+private data class PlacedSheet(
+    val cellCount: Int,
+    val cellGap: Float,
+    val slotGap: Float,
+    val grid: SheetGrid,
+    val left: Float,
+    val top: Float,
+) {
+    /** Width of one copy of the glyph row. */
+    val slotContentWidth: Float get() = grid.side * cellCount + cellGap * (cellCount - 1)
+    val bottom: Float get() = top + grid.side * grid.rows + slotGap * (grid.rows - 1)
+}
+
+private fun Density.placeSheet(
+    size: Size,
+    layout: PracticeLayout,
+    glyphCount: Int,
+    headerHeight: Dp,
+    notesMinHeight: Dp,
+): PlacedSheet {
+    val cellCount = glyphCount.coerceAtLeast(1)
+    val margin = 16.dp.toPx()
+    val cellGap = if (cellCount > 1) CellGap.toPx() else 0f
+    val slotGap = SlotGap.toPx()
+    val grid = planSheetGrid(
+        layout = layout,
+        cellCount = cellCount,
+        availWidth = size.width - margin,
+        availHeight = size.height - margin - notesMinHeight.toPx(),
+        cellGap = cellGap,
+        slotGap = slotGap,
+        cellFloor = 40.dp.toPx(),
+    )
+    val slotContentWidth = grid.side * cellCount + cellGap * (cellCount - 1)
+    val gridWidth = slotContentWidth * grid.cols + slotGap * (grid.cols - 1)
+    val gridHeight = grid.side * grid.rows + slotGap * (grid.rows - 1)
+    return PlacedSheet(
+        cellCount = cellCount,
+        cellGap = cellGap,
+        slotGap = slotGap,
+        grid = grid,
+        left = (size.width - gridWidth) / 2f,
+        // With a score strip above, the grid anchors right below it (the
+        // strip's centering provides the symmetric gap) and ALL leftover
+        // height goes below it — to a word's notes, or as the bottom margin.
+        // Without a strip, the grid centres.
+        top = if (headerHeight > 0.dp) 0f else (size.height - gridHeight) / 2f,
+    )
+}
 
 /**
  * The main drawing surface. Renders, in order:
@@ -106,6 +163,13 @@ fun TracingCanvas(
     // out from under the already-drawn strokes.
     headerHeight: Dp = 0.dp,
     header: (@Composable BoxScope.() -> Unit)? = null,
+    // Text shown in the free paper BELOW the writing squares (a word's
+    // coaching after Submit). It gets exactly the space the squares leave, so
+    // it can't cover them. [notesMinHeight] is kept free from the start, by
+    // shrinking the squares if needed, for the same reason the strips have a
+    // constant height: nothing may move once there is ink.
+    notesMinHeight: Dp = 0.dp,
+    notes: (@Composable () -> Unit)? = null,
     // Reserved strip BELOW the writing area (the "Looks different in print"
     // chip / the word-average pill). Same constant-height rule as [header]:
     // the writing square sizes itself around both strips, so footer content
@@ -176,10 +240,14 @@ fun TracingCanvas(
                 header?.invoke(this)
             }
         }
-        Canvas(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
+                .fillMaxWidth(),
+        ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
                 .clipToBounds()
                 .pointerInteropFilter { event ->
                     when (event.actionMasked) {
@@ -195,13 +263,6 @@ fun TracingCanvas(
                     }
                 },
         ) {
-            val cellCount = characters.size.coerceAtLeast(1)
-            val margin = 16.dp.toPx()
-            val cellGap = if (cellCount > 1) CellGap.toPx() else 0f
-            val slotGap = SlotGap.toPx()
-            val availWidth = size.width - margin
-            val availHeight = size.height - margin
-
             // A slot is one full copy of the glyph row. The grid comes from
             // [planSheetGrid] (pure, unit-tested): XL is exactly one copy —
             // the only layout with well-defined scoring cells — and the L/M/S
@@ -209,30 +270,14 @@ fun TracingCanvas(
             // smaller cells (≤75% of the previous size's) AND strictly more
             // copies, filling the sheet with complete rows (no ragged
             // half-empty last row), down to a 40dp writability floor.
-            val grid = planSheetGrid(
-                layout = layout,
-                cellCount = cellCount,
-                availWidth = availWidth,
-                availHeight = availHeight,
-                cellGap = cellGap,
-                slotGap = slotGap,
-                cellFloor = 40.dp.toPx(),
-            )
-            val cols = grid.cols
-            val rows = grid.rows
-            val side = grid.side
-            val repetitions = grid.copies
-
-            val slotContentWidth = side * cellCount + cellGap * (cellCount - 1)
-            val gridWidth = slotContentWidth * cols + slotGap * (cols - 1)
-            val gridHeight = side * rows + slotGap * (rows - 1)
-            val left = (size.width - gridWidth) / 2f
-            // With a score strip above, the grid anchors right below it (the
-            // strip's centering provides the symmetric gap) and ALL leftover
-            // height becomes bottom margin — which is also what gives the
-            // "Looks different in print" chip its guaranteed room. Without a
-            // strip, the grid centres as before.
-            val top = if (headerHeight > 0.dp) 0f else (size.height - gridHeight) / 2f
+            val sheet = placeSheet(size, layout, characters.size, headerHeight, notesMinHeight)
+            val (cellCount, cellGap, slotGap) = sheet
+            val cols = sheet.grid.cols
+            val side = sheet.grid.side
+            val repetitions = sheet.grid.copies
+            val slotContentWidth = sheet.slotContentWidth
+            val left = sheet.left
+            val top = sheet.top
 
             // 1 + 2. one practice grid + ghost glyph per cell, repeated per
             // slot — always a complete cols×rows grid, so the sheet has no
@@ -357,6 +402,22 @@ fun TracingCanvas(
                     clipPath(inkClip) { drawPath(path = path, color = inkColor, alpha = inkAlpha) }
                 }
             }
+        }
+        if (notes != null) {
+            // The same placement the draw pass uses, so the text starts
+            // exactly where the squares end.
+            val sheetBottom = with(LocalDensity.current) {
+                val size = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+                placeSheet(size, layout, characters.size, headerHeight, notesMinHeight).bottom.toDp()
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 16.dp, end = 16.dp, top = sheetBottom + NotesGap),
+            ) {
+                notes()
+            }
+        }
         }
         if (footerHeight > 0.dp) {
             Box(

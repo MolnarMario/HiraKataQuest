@@ -63,7 +63,10 @@ import com.hive.hiragana.presentation.components.ScoreFeedbackCard
 import com.hive.hiragana.presentation.components.SpecialKanaBadge
 import com.hive.hiragana.presentation.components.TracingCanvas
 import com.hive.hiragana.presentation.components.WordAverageCard
+import com.hive.hiragana.presentation.components.WordCoachingList
+import com.hive.hiragana.presentation.components.WordCoachingMinHeight
 import com.hive.hiragana.presentation.components.WordScoreChips
+import com.hive.hiragana.presentation.components.rememberWordChipStripHeight
 import com.hive.hiragana.presentation.theme.LocalKanaColors
 import com.hive.hiragana.presentation.viewmodels.PracticeUiState
 import com.hive.hiragana.presentation.viewmodels.PracticeViewModel
@@ -189,7 +192,7 @@ fun PracticeScreen(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        // The Surface paints the washi background edge-to-edge (behind the
+        // The Surface paints the app background edge-to-edge (behind the
         // system bars — see enableEdgeToEdge in MainActivity); the routing Box
         // insets ALL content by safeDrawing (status/nav bars + display cutout
         // + keyboard), so every when{} branch below is covered by this one
@@ -499,8 +502,9 @@ private fun PracticeContent(
             // paper card, above the writing square — empty until Submit
             // (fixed height, so the grid never moves under already-drawn
             // ink). A scored WHOLE WORD fills it with the per-kana chips
-            // (its average keeps the paper's bottom margin); a single
-            // character shows the one feedback card. Scoring OFF ⇒ nothing
+            // (its coaching goes below the squares and its average in the
+            // footer); a single character, or a one-kana word, shows the
+            // one feedback card. Scoring OFF ⇒ nothing
             // ever fills the strip, so it isn't reserved at all.
             val wordScores = uiState.lastWordScores
             val isWordSheet = uiState.canvasGlyphs.size > 1
@@ -541,23 +545,31 @@ private fun PracticeContent(
                 glyphStrokes = uiState.canvasGhostStrokes,
                 headerHeight = when {
                     !scoredSheet -> 0.dp
-                    isWordSheet -> 108.dp
+                    isWordSheet -> rememberWordChipStripHeight()
                     else -> 84.dp
                 },
                 header = {
-                    if (wordScores != null) {
+                    if (isWordSheet && wordScores != null) {
                         WordScoreChips(
+                            glyphs = uiState.canvasGlyphs,
                             scores = wordScores,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     } else {
-                        uiState.lastScore?.let { score ->
+                        val single = wordScores?.singleOrNull()
+                        (uiState.lastScore ?: single?.score)?.let { score ->
                             ScoreFeedbackCard(
                                 score = score,
-                                glyph = uiState.lastScoredCharacter,
+                                glyph = uiState.lastScoredCharacter ?: single?.glyph,
                             )
                         }
                     }
+                },
+                notesMinHeight = if (isWordSheet && scoredSheet) WordCoachingMinHeight else 0.dp,
+                notes = if (isWordSheet && wordScores != null) {
+                    { WordCoachingList(wordScores) }
+                } else {
+                    null
                 },
                 // Reserved strip BELOW the square: the divergence chip (and,
                 // after a word submit, the word average — they share it, the
@@ -571,8 +583,12 @@ private fun PracticeContent(
                 },
                 footer = {
                     val avg = uiState.lastWordAverage
-                    if (wordScores != null && avg != null) {
-                        WordAverageCard(average = avg)
+                    if (isWordSheet && wordScores != null && avg != null) {
+                        WordAverageCard(
+                            average = avg,
+                            scoredCount = wordScores.size,
+                            totalCount = uiState.canvasGlyphs.size,
+                        )
                     } else {
                         // A plain Row, NOT a FlowRow (whose overflow silently
                         // drops children on compact screens). At most one

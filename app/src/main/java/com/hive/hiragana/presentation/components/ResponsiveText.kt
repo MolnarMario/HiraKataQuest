@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -77,6 +78,26 @@ private const val WRAPPED_LINE_HEIGHT = 1.25f
 @Composable
 fun AutoShrinkText(
     text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = LocalTextStyle.current,
+    minFontSize: TextUnit = 9.sp,
+    color: Color = Color.Unspecified,
+    textAlign: TextAlign? = null,
+    maxLines: Int = 1,
+) = AutoShrinkText(
+    text = remember(text) { AnnotatedString(text) },
+    modifier = modifier,
+    style = style,
+    minFontSize = minFontSize,
+    color = color,
+    textAlign = textAlign,
+    maxLines = maxLines,
+)
+
+/** [AutoShrinkText] for text with styled spans (a bold word, a kana in the print font). */
+@Composable
+fun AutoShrinkText(
+    text: AnnotatedString,
     modifier: Modifier = Modifier,
     style: TextStyle = LocalTextStyle.current,
     minFontSize: TextUnit = 9.sp,

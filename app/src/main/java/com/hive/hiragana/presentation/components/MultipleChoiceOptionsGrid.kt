@@ -1,16 +1,24 @@
 package com.hive.hiragana.presentation.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,10 +90,65 @@ fun MultipleChoiceOptionsGrid(
                     OutlinedButton(
                         onClick = { onSelect(option) },
                         modifier = Modifier.weight(1f).height(MultipleChoiceRowHeight),
+                        // Not the default red: before the learner answers, a red
+                        // option reads as already marked wrong.
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
                         contentPadding = MultipleChoicePillPadding,
                     ) {
                         optionContent(option)
                     }
+                }
+            }
+        }
+    }
+}
+
+/** A multiple-choice miss: what the learner tapped and what was right. */
+data class MissedChoice(
+    val picked: String,
+    val answer: String,
+    /** Both are kana, so they're set in the print font like the options were. */
+    val isKana: Boolean = false,
+)
+
+/**
+ * What the spent option rows become once the answer is revealed: blank space
+ * of the same height, so nothing above moves. The first one names each miss
+ * ("You picked tsu · Answer: ki"), since the options themselves are gone by
+ * then. With one row of options or fewer there is no spare row, so no line.
+ */
+@Composable
+fun SpentOptionRows(optionCount: Int, misses: List<MissedChoice>) {
+    repeat((mcqGridRows(optionCount) - 1).coerceAtLeast(0)) { row ->
+        if (row > 0 || misses.isEmpty()) {
+            Spacer(modifier = Modifier.fillMaxWidth().height(MultipleChoiceRowHeight))
+            return@repeat
+        }
+        Column(modifier = Modifier.fillMaxWidth().height(MultipleChoiceRowHeight)) {
+            misses.forEach { miss ->
+                Box(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val strong = SpanStyle(
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = if (miss.isKana) PrintFontFamily else null,
+                    )
+                    AutoShrinkText(
+                        text = buildAnnotatedString {
+                            append("You picked ")
+                            withStyle(strong) { append(miss.picked) }
+                            append(" · Answer: ")
+                            withStyle(strong) { append(miss.answer) }
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                    )
                 }
             }
         }

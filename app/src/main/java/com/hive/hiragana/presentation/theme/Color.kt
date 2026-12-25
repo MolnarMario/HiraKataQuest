@@ -2,12 +2,27 @@ package com.hive.hiragana.presentation.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Brand — light scheme
-val Vermilion = Color(0xFFBC3F34)
-val VermilionContainer = Color(0xFFFFDAD4)
-val OnVermilionContainer = Color(0xFF410001)
-val IndigoSecondary = Color(0xFF5B5F97)
-val WashiBackground = Color(0xFFFBF8F4)
+// Brand — light scheme. The red is the launcher icon's flag red. Solid red is for
+// the main action; selected and secondary buttons are gray with red content.
+val FlagRed = Color(0xFFBC002D)
+val FlagRedContainer = Color(0xFFE3E5EA)
+val OnFlagRedContainer = Color(0xFF40000A)
+val GraySecondary = Color(0xFF4D515B)
+val LightBackground = Color(0xFFFFFFFF)
+// Cool grays, no cream, brown or pink (owner's call, 2026-12-25). Every role is
+// set because an unset one falls back to Material's lavender.
+val LightSurfaceVariant = Color(0xFFE9EBEF)
+val LightOnSurfaceVariant = Color(0xFF4D515B)
+val LightOutline = Color(0xFF7D828D)
+val LightOutlineVariant = Color(0xFFD5D8DE)
+val LightContainerLow = Color(0xFFFBFBFC)
+val LightContainer = Color(0xFFF7F8FA)
+val LightContainerHigh = Color(0xFFF5F6F8)
+val LightContainerHighest = Color(0xFFF1F2F5)
+val SelectedContainer = Color(0xFFD9DCE3)
+val OnSelectedContainer = FlagRed
+val BadgeContainer = Color(0xFFDFE2E8)
+val OnBadgeContainer = Color(0xFF2B2F38)
 
 // Canvas ("paper")
 val PaperWhite = Color(0xFFFFFFFF)
@@ -17,29 +32,30 @@ val GridBorder = Color(0xFF8D99A6)
 val GridGuide = Color(0xFFC7CFD8)
 val DiagramStroke = Color(0xFF6B7280)
 
-// Brand — dark ("sumi / night-washi") scheme: the same vermilion identity
-// lifted to M3 dark tones (primary ≈ tone 80 of Vermilion), over warm
-// brown-grey darks — deliberately not pure black. See Theme.kt DarkColors.
-val VermilionGlow = Color(0xFFFFB4A8)
-val OnVermilionGlow = Color(0xFF690003)
-val VermilionContainerDark = Color(0xFF8E2A20)
-val IndigoSecondaryDark = Color(0xFFC3C3EB)
-val OnIndigoSecondaryDark = Color(0xFF2C2F66)
-val IndigoContainerDark = Color(0xFF43467E)
-val OnIndigoContainerDark = Color(0xFFE0E0FF)
-val SumiBackground = Color(0xFF16130E)
-val SumiOnBackground = Color(0xFFEAE1D4)
-val SumiSurfaceVariant = Color(0xFF3D362D)
-val SumiOnSurfaceVariant = Color(0xFFCFC6B8)
-val SumiOutline = Color(0xFF988F81)
+// Brand — dark scheme: the same red, lifted to stay readable as text, over
+// neutral near-blacks.
+val FlagRedBright = Color(0xFFFF4D4D)
+val OnFlagRedBright = Color(0xFF240002)
+val FlagRedContainerDark = Color(0xFF8F0A27)
+val GraySecondaryDark = Color(0xFFCDC6C9)
+val OnGraySecondaryDark = Color(0xFF343033)
+val SelectedContainerDark = Color(0xFF6E1F30)
+val OnSelectedContainerDark = Color(0xFFF5E9EB)
+val BadgeContainerDark = Color(0xFF413D41)
+val OnBadgeContainerDark = Color(0xFFE3DEE1)
+val DarkBackground = Color(0xFF131214)
+val DarkOnBackground = Color(0xFFE8E4E6)
+val DarkSurfaceVariant = Color(0xFF343134)
+val DarkOnSurfaceVariant = Color(0xFFCDC6C9)
+val DarkOutline = Color(0xFF968F92)
 
 // Canvas ("paper") — dark appearance (see KanaColors.kt). The paper sits a
-// step LIGHTER than SumiBackground so the sheet still reads as a card.
-val NightPaper = Color(0xFF211D17)
+// step LIGHTER than DarkBackground so the sheet still reads as a card.
+val NightPaper = Color(0xFF1F1D1F)
 val InkChalk = Color(0xFFEFE7DA)
-val NightGhost = Color(0xFF4A453C)
-val NightGridBorder = Color(0xFF6E675B)
-val NightGridGuide = Color(0xFF3A352C)
+val NightGhost = Color(0xFF4A4649)
+val NightGridBorder = Color(0xFF6C676A)
+val NightGridGuide = Color(0xFF373437)
 val NightDiagramStroke = Color(0xFFA8AEB8)
 
 // Grade buttons
@@ -57,16 +73,16 @@ val GradeAgainContainer = Color(0xFFF6B4B4)
 val GradeAgainContent = Color(0xFF5C0A0A)
 
 // Answer-feedback semantics (see FeedbackColors.kt). "Correct!" is green (not
-// the vermilion primary, which read like a mistake); a miss is a SOFT AMBER in
+// the red primary, which read like a mistake); a miss is a SOFT AMBER in
 // low-stakes practice (the graded quiz keeps error-red). Each has a dark twin
 // so the light-on-dark card grounds stay legible.
-val FeedbackGreen = Color(0xFF2E7D32)
+val FeedbackGreen = Color(0xFF256B29)
 val FeedbackGreenDark = Color(0xFF7FD48A)
-val FeedbackAmber = Color(0xFFB26A00)
+val FeedbackAmber = Color(0xFF8A5200)
 val FeedbackAmberDark = Color(0xFFF0B357)
 
 // The "How to remember" reveal chip: a calm teal (help/info), replacing the
-// vermilion primaryContainer so a correct reveal no longer looks like an error.
+// red primaryContainer so a correct reveal no longer looks like an error.
 val HintTealContainer = Color(0xFFCFE8E9)
 val OnHintTealContainer = Color(0xFF13494B)
 val HintTealContainerDark = Color(0xFF204A4C)

@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
         // PracticeScreen pads its content by WindowInsets.safeDrawing. Also
         // future-proofs targetSdk 35, which forces edge-to-edge. Icon polarity
         // follows the APP's theme, not the OS's — the old no-arg call keyed on
-        // system dark and set light icons over the washi background on
+        // system dark and set light icons over the light background on
         // system-dark devices (latent bug, fixed here). Re-applied reactively
         // below when the appearance changes.
         enableEdgeToEdge(
@@ -62,9 +62,9 @@ class MainActivity : ComponentActivity() {
         )
         if (startsDark) {
             // Kill the white cold-start flash: the platform theme's window
-            // background is light. Raw ARGB of presentation.theme.SumiBackground
+            // background is light. Raw ARGB of presentation.theme.DarkBackground
             // (no Compose dep here).
-            window.setBackgroundDrawable(ColorDrawable(0xFF16130E.toInt()))
+            window.setBackgroundDrawable(ColorDrawable(0xFF131214.toInt()))
         }
         setContent {
             val viewModel: PracticeViewModel = viewModel(factory = PracticeViewModel.Factory)

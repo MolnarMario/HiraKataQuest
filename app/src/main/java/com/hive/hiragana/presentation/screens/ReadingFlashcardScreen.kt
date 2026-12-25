@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardActions
@@ -74,7 +73,8 @@ import com.hive.hiragana.presentation.components.MnemonicBadge
 import com.hive.hiragana.presentation.components.MnemonicHintButton
 import com.hive.hiragana.presentation.components.MultipleChoiceOptionsGrid
 import com.hive.hiragana.presentation.components.MultipleChoiceRowHeight
-import com.hive.hiragana.presentation.components.mcqGridRows
+import com.hive.hiragana.presentation.components.MissedChoice
+import com.hive.hiragana.presentation.components.SpentOptionRows
 import com.hive.hiragana.presentation.components.PrintDivergenceBadge
 import com.hive.hiragana.presentation.components.PronunciationButton
 import com.hive.hiragana.presentation.components.SpecialKanaBadge
@@ -138,7 +138,7 @@ private val MinGlyphShare = 48.dp
 
 // Every bottom-section slot uses MultipleChoiceRowHeight so the section is
 // the same height whether it shows the two-pill-per-row options or just Next
-// (with blank spacers for the spent rows, sized via mcqGridRows) — that
+// (with SpentOptionRows holding the used-up rows' height) — that
 // constant height keeps the card above from resizing, so the glyph doesn't
 // jump on reveal.
 
@@ -223,6 +223,9 @@ fun ReadingFlashcardScreen(
     // card is a word (characters have no meaning).
     var meaningTyped by rememberSaveable(state.serial) { mutableStateOf("") }
     var meaningOk by rememberSaveable(state.serial) { mutableStateOf<Boolean?>(null) }
+    // The options tapped in multiple choice, so a miss can name the mix-up.
+    var pickedReading by rememberSaveable(state.serial) { mutableStateOf<String?>(null) }
+    var pickedMeaning by rememberSaveable(state.serial) { mutableStateOf<String?>(null) }
 
     // Meaning practice is words-only; the toggle is hidden for a character deck.
     val isWordDeck = state.cards.any { it.meaning != null }
@@ -440,10 +443,12 @@ fun ReadingFlashcardScreen(
                                 verticalArrangement = Arrangement.spacedBy(gap, Alignment.Bottom),
                             ) {
                                 if (state.revealed) {
-                                Text(
+                                AutoShrinkText(
                                     // The streak encouragement is the headline; a
                                     // gentle amber streak-broken line stands in for
-                                    // "Not quite" (practice is low-stakes).
+                                    // "Not quite" (practice is low-stakes). One
+                                    // line: a second pushed the badges out of the
+                                    // reserve (360dp, font 1.3).
                                     text = state.streakMessage ?: if (allOk) "Correct!" else "Not quite",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = if (allOk) {
@@ -690,8 +695,8 @@ fun ReadingFlashcardScreen(
                     // above a constant height, so the glyph never resizes/jumps on
                     // reveal (the card's fixed glyph/reveal split depends on this
                     // constant height). The reveal state reserves the spent option
-                    // rows as BLANK spacers (not disabled pills — those read as
-                    // broken buttons; the learner just sees clean space below Next).
+                    // rows as blank space (not disabled pills — those read as
+                    // broken buttons), where a miss names the option picked.
                     //
                     // ⚠️ Do NOT collapse the reveal state to Next-only: that
                     // shrinks the bottom, grows the card, and makes the glyph jump.
@@ -704,17 +709,29 @@ fun ReadingFlashcardScreen(
                             ) {
                                 Text("Next")
                             }
-                            repeat((mcqGridRows(slots.size) - 1).coerceAtLeast(0)) {
-                                Spacer(modifier = Modifier.fillMaxWidth().height(MultipleChoiceRowHeight))
-                            }
+                            SpentOptionRows(
+                                optionCount = slots.size,
+                                misses = listOfNotNull(
+                                    pickedReading?.takeIf { readingOk == false }
+                                        ?.let { MissedChoice(it, readingAnswer) },
+                                    pickedMeaning?.takeIf { meaningOk == false }
+                                        ?.let { MissedChoice(it, card.meaning.orEmpty()) },
+                                ),
+                            )
                         }
                         inMeaningPhase -> MultipleChoiceOptionsGrid(
                             options = meaningOptions,
-                            onSelect = { option -> answerMeaning(option == card.meaning) },
+                            onSelect = { option ->
+                                pickedMeaning = option
+                                answerMeaning(option == card.meaning)
+                            },
                         )
                         else -> MultipleChoiceOptionsGrid(
                             options = readingOptions,
-                            onSelect = { option -> answerReading(option == readingAnswer) },
+                            onSelect = { option ->
+                                pickedReading = option
+                                answerReading(option == readingAnswer)
+                            },
                         )
                     }
                 }
