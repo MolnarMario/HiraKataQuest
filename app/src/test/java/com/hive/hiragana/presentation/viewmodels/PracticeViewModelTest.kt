@@ -1552,6 +1552,34 @@ class PracticeViewModelTest {
     }
 
     @Test
+    fun `a large word set keeps flashcard order and every alternative for one question`() = runTest(dispatcher) {
+        val words = List(600) { index ->
+            val kana = index.toString(3).padStart(6, '0').map { "あいう"[it - '0'] }.joinToString("")
+            VocabularyWord.fromKana(kana, "word $index")
+        }
+        val sets = FakePracticeSetRepository()
+        val members = words.map { it.kana }.reversed()
+        val id = sets.createSet("Words", PracticeSetType.WORDS, Script.HIRAGANA, members)
+        val vm = buildViewModel(
+            characters = deck() + character("u", "う", 3),
+            words = words, practiceSetRepository = sets,
+        )
+        advanceUntilIdle()
+        vm.openReadingFlashcardsForSet(id)
+        assertEquals(members, vm.uiState.value.readingFlashcard!!.cards.map { it.glyph })
+        vm.closeReadingFlashcards()
+        vm.openQuiz(id, QuizKind.READING)
+        vm.setQuizCount(1)
+        vm.setReadingTestMeaning(true)
+        vm.startQuiz()
+        val quiz = vm.uiState.value.quiz!!
+        assertEquals(1, quiz.items.size)
+        assertEquals(members.toSet(), quiz.options.glyphs.toSet())
+        assertEquals(words.map { it.meaning }.toSet(), quiz.options.meanings.toSet())
+        assertEquals(words.size, quiz.options.readings.size)
+    }
+
+    @Test
     fun `one member set keeps alternatives across a timed retry and resets streak`() = runTest(dispatcher) {
         val sets = FakePracticeSetRepository()
         val id = sets.createSet("Words", PracticeSetType.WORDS, Script.HIRAGANA, listOf("あい"))
