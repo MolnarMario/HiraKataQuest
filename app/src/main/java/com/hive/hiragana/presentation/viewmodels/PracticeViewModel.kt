@@ -2424,7 +2424,7 @@ class PracticeViewModel(
                 // Word practice never runs recognition, so this headline is
                 // final and can be stored as-is.
                 val unitScore = CharacterScore.combine(geometry, null, mode)
-                unitScores.add(WordUnitScore(unit, unitScore))
+                unitScores.add(WordUnitScore(unit, unitScore, index))
                 // Each kana persists its own scored row so the Library's
                 // per-glyph avg/best reflects word practice too.
                 persist(

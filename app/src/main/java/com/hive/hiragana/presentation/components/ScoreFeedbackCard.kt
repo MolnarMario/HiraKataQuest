@@ -190,14 +190,14 @@ private fun InfoSection(title: String, body: String) {
     }
 }
 
-private data class QualityBand(val label: String, val container: Color, val content: Color)
+internal data class QualityBand(val label: String, val container: Color, val content: Color)
 
 /**
  * Score → verdict word + color band. Green rewards legible form; low scores
  * are gentle, not punitive. The dark pairs invert the value relationship —
  * deep containers with light content — at the same five hues.
  */
-private fun qualityBand(score: Int, dark: Boolean): QualityBand = if (dark) {
+internal fun qualityBand(score: Int, dark: Boolean): QualityBand = if (dark) {
     when {
         score >= 90 -> QualityBand("Excellent", Color(0xFF2C5531), Color(0xFFC0EBBB))
         score >= 75 -> QualityBand("Great", Color(0xFF344F33), Color(0xFFCBE8C0))

@@ -92,7 +92,9 @@ import com.hive.hiragana.presentation.components.MnemonicHintButton
 import com.hive.hiragana.presentation.components.MultipleChoiceOptionsGrid
 import com.hive.hiragana.presentation.components.MultipleChoiceRowHeight
 import com.hive.hiragana.presentation.components.SettingsSwitchRow
-import com.hive.hiragana.presentation.components.mcqGridRows
+import com.hive.hiragana.presentation.components.MissedChoice
+import com.hive.hiragana.presentation.components.SpentOptionRows
+import com.hive.hiragana.presentation.components.qualityBand
 import com.hive.hiragana.presentation.components.PronunciationButton
 import com.hive.hiragana.presentation.components.fontScaleFraction
 import com.hive.hiragana.presentation.components.toNonScalingSp
@@ -103,7 +105,10 @@ import kotlin.random.Random
 import com.hive.hiragana.presentation.components.ScoreFeedbackCard
 import com.hive.hiragana.presentation.components.TracingCanvas
 import com.hive.hiragana.presentation.components.WordAverageCard
+import com.hive.hiragana.presentation.components.WordCoachingList
+import com.hive.hiragana.presentation.components.WordCoachingMinHeight
 import com.hive.hiragana.presentation.components.WordScoreChips
+import com.hive.hiragana.presentation.components.rememberWordChipStripHeight
 import com.hive.hiragana.presentation.components.WordStrokePreview
 import com.hive.hiragana.presentation.theme.LocalKanaColors
 import com.hive.hiragana.presentation.theme.correctColor
@@ -754,6 +759,9 @@ private fun ReadingQuizRunning(
     var romajiOk by rememberSaveable(quiz.index) { mutableStateOf<Boolean?>(null) }
     var meaningOk by rememberSaveable(quiz.index) { mutableStateOf<Boolean?>(null) }
     var typed by rememberSaveable(quiz.index) { mutableStateOf("") }
+    // The options tapped in multiple choice, so a miss can name the mix-up.
+    var pickedReading by rememberSaveable(quiz.index) { mutableStateOf<String?>(null) }
+    var pickedMeaning by rememberSaveable(quiz.index) { mutableStateOf<String?>(null) }
 
     val romajiOptions = remember(quiz.index, reverse, distractorPool, readingPool) {
         if (reverse) {
@@ -1063,6 +1071,7 @@ private fun ReadingQuizRunning(
                     MultipleChoiceOptionsGrid(
                         options = romajiOptions,
                         onSelect = { option ->
+                            pickedReading = option
                             romajiOk = option == correctOption
                             if (!needMeaning) finish()
                         },
@@ -1081,11 +1090,15 @@ private fun ReadingQuizRunning(
                 // would be too strict).
                 meaningStep -> MultipleChoiceOptionsGrid(
                     options = meaningOptions,
-                    onSelect = { option -> meaningOk = option == current.subtitle; finish() },
+                    onSelect = { option ->
+                        pickedMeaning = option
+                        meaningOk = option == current.subtitle
+                        finish()
+                    },
                 )
                 // Revealed on a multiple-choice run: Next fills the first slot and
-                // the spent option rows stay as blank spacers, so this section's
-                // height is unchanged from the answering state.
+                // the spent option rows keep their height (a miss names the
+                // picked option there), so nothing above moves.
                 quiz.revealed -> {
                     val slots = if (needMeaning) meaningOptions else romajiOptions
                     Button(
@@ -1094,9 +1107,20 @@ private fun ReadingQuizRunning(
                     ) {
                         Text(if (quiz.isLast) "Finish" else "Next")
                     }
-                    repeat((mcqGridRows(slots.size) - 1).coerceAtLeast(0)) {
-                        Spacer(modifier = Modifier.fillMaxWidth().height(MultipleChoiceRowHeight))
-                    }
+                    SpentOptionRows(
+                        optionCount = slots.size,
+                        misses = listOfNotNull(
+                            pickedReading?.takeIf { romajiOk == false }?.let {
+                                MissedChoice(
+                                    picked = it,
+                                    answer = if (reverse) current.answer else readingAnswer,
+                                    isKana = reverse,
+                                )
+                            },
+                            pickedMeaning?.takeIf { meaningOk == false }
+                                ?.let { MissedChoice(it, current.subtitle.orEmpty()) },
+                        ),
+                    )
                 }
             }
         }
@@ -1401,7 +1425,9 @@ private fun QuizRunning(
     // discarding the quiz outright (the parent PracticeScreen's Back would call
     // closeQuiz with no prompt). Composed after the parent, so LIFO wins here.
     BackHandler { showExitConfirm = true }
-    val isWord = current is WordQuizItem
+    // A one-kana word (め) has one square like a character, so it gets the
+    // character's feedback card instead of the word layout.
+    val isWord = current.glyphs.size > 1
 
     // On reveal the right column shows the answer's stroke-order ANIMATION (the
     // same demo free practice uses). Resolve its units up front so the header
@@ -1591,31 +1617,43 @@ private fun QuizRunning(
                 },
                 // Feedback fills the reserved strip inside the paper (above
                 // the writing square) after Submit — same slot as free
-                // practice; a word's average gets the reserved footer strip
-                // below the square.
-                headerHeight = if (isWord) 108.dp else 84.dp,
+                // practice; a word's coaching goes below its squares and its
+                // average in the reserved footer strip.
+                headerHeight = if (isWord) rememberWordChipStripHeight() else 84.dp,
                 header = {
                     if (quiz.submitted) {
                         if (isWord && lastWordScores != null) {
                             WordScoreChips(
+                                glyphs = current.glyphs,
                                 scores = lastWordScores,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         } else {
-                            lastScore?.let { score ->
+                            val single = lastWordScores?.singleOrNull()
+                            (lastScore ?: single?.score)?.let { score ->
                                 ScoreFeedbackCard(
                                     score = score,
-                                    glyph = lastScoredCharacter,
+                                    glyph = lastScoredCharacter ?: single?.glyph,
                                 )
                             }
                         }
                     }
                 },
+                notesMinHeight = if (isWord) WordCoachingMinHeight else 0.dp,
+                notes = if (isWord && quiz.submitted && lastWordScores != null) {
+                    { WordCoachingList(lastWordScores) }
+                } else {
+                    null
+                },
                 footerHeight = if (isWord) 44.dp else 0.dp,
                 footer = {
-                    if (quiz.submitted) {
+                    if (quiz.submitted && lastWordScores != null) {
                         lastWordAverage?.let { avg ->
-                            WordAverageCard(average = avg)
+                            WordAverageCard(
+                                average = avg,
+                                scoredCount = lastWordScores.size,
+                                totalCount = current.glyphs.size,
+                            )
                         }
                     }
                 },
@@ -1710,6 +1748,17 @@ private fun QuizRunning(
     }
 }
 
+/** The reading summary's result line, e.g. "1 correct · 3 wrong · 1 skipped". */
+internal fun readingResultLine(correct: Int, wrong: Int, skipped: Int): String =
+    "$correct correct · $wrong wrong" + if (skipped > 0) " · $skipped skipped" else ""
+
+/** The reading summary's retake button: it re-asks skipped items too, so it says so. */
+internal fun retakeLabel(missed: Int, skipped: Int): String = when {
+    skipped == 0 -> "Retake missed ($missed)"
+    missed == 0 -> "Retake skipped ($skipped)"
+    else -> "Retake missed and skipped (${missed + skipped})"
+}
+
 @Composable
 private fun QuizSummary(
     quiz: QuizState,
@@ -1761,10 +1810,11 @@ private fun QuizSummary(
                     text = when {
                         answered == 0 -> "You skipped every item"
                         // Reading is pass/fail: a result of 100 means correct.
-                        reading -> {
-                            val correct = scored.count { it >= 100 }
-                            "Answered $answered of ${quiz.items.size} · $correct correct"
-                        }
+                        reading -> readingResultLine(
+                            correct = scored.count { it >= 100 },
+                            wrong = scored.count { it < 100 },
+                            skipped = quiz.items.size - scored.size,
+                        )
                         scored.isNotEmpty() ->
                             "Wrote $answered of ${quiz.items.size} · average ${scored.average().roundToInt()}"
                         else -> "Wrote $answered of ${quiz.items.size}"
@@ -1802,7 +1852,12 @@ private fun QuizSummary(
                                 StreakEncouragement.perfectSetMessage(correct.size)
                             }
                             Text(
-                                text = perfectMessage,
+                                // A skipped item means the set wasn't perfect.
+                                text = if (skipped.isEmpty()) {
+                                    perfectMessage
+                                } else {
+                                    "All answered items correct"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = correctColor(LocalKanaColors.current.isDark),
                             )
@@ -1887,21 +1942,20 @@ private fun QuizSummary(
                                 status = ttsStatus,
                                 onSpeak = onSpeak,
                             )
-                            // Writing shows the numeric quality score against its
-                            // bands. "·" is an item done but unscored
-                            // (ScoringMode.OFF); "Skipped" a genuinely-unanswered.
+                            // Writing shows the numeric quality score in the
+                            // score card's band color. "Not scored" is an item
+                            // done with scoring off; "Skipped" one left blank.
                             val wasAnswered = item.key in quiz.submittedKeys
                             Text(
                                 text = when {
-                                    score == null -> if (wasAnswered) "·" else "Skipped"
+                                    score == null -> if (wasAnswered) "Not scored" else "Skipped"
                                     else -> score.toString()
                                 },
                                 style = MaterialTheme.typography.labelLarge,
-                                color = when {
-                                    score == null -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    score >= 75 -> MaterialTheme.colorScheme.primary
-                                    score >= 50 -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    else -> MaterialTheme.colorScheme.error
+                                color = if (score == null) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    qualityBand(score, LocalKanaColors.current.isDark).content
                                 },
                             )
                         }
@@ -1910,13 +1964,14 @@ private fun QuizSummary(
                 // Drill just what wasn't answered correctly (wrong + skipped).
                 // Hidden on a perfect round and for writing quizzes.
                 if (reading) {
-                    val missed = quiz.items.count { quiz.results[it.key] != 100 }
-                    if (missed > 0) {
+                    val skippedCount = quiz.items.count { it.key !in quiz.results }
+                    val missedCount = quiz.items.count { quiz.results[it.key] != 100 } - skippedCount
+                    if (missedCount + skippedCount > 0) {
                         Button(
                             onClick = onRetryWrong,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Retake the ones I missed ($missed)")
+                            Text(retakeLabel(missedCount, skippedCount))
                         }
                     }
                 } else {

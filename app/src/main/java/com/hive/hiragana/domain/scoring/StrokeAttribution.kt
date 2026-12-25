@@ -4,7 +4,7 @@ package com.hive.hiragana.domain.scoring
  * One kana unit's handwriting score within a scored whole word — the glyph it
  * was written for, plus its [CharacterScore]. Ordered as the word reads.
  */
-data class WordUnitScore(val glyph: String, val score: CharacterScore)
+data class WordUnitScore(val glyph: String, val score: CharacterScore, val index: Int)
 
 /**
  * Pure geometry that splits a flat list of user strokes into per-cell groups,

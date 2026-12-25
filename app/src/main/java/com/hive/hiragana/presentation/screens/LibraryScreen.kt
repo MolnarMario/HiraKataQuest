@@ -429,6 +429,7 @@ fun LibraryScreen(
     var selectionType by remember { mutableStateOf(PracticeSetType.CHARACTERS) }
     var selectionScript by remember { mutableStateOf(activeScript) }
     var showNameDialog by remember { mutableStateOf(false) }
+    var showDiscardPrompt by remember { mutableStateOf(false) }
 
     // ---- Category filter (Words browse tab) ----
     // Hiragana-only: katakana loanwords carry no category, so the control hides.
@@ -472,8 +473,22 @@ fun LibraryScreen(
         editingSetId = null
         selectedValues.clear()
         showNameDialog = false
+        showDiscardPrompt = false
         selectedTab = 2
         onSelectTab(2)
+    }
+
+    // Leaving WITHOUT saving (✕ or Back): ask first when that would lose
+    // picks. Saving calls exitSelection() directly and never asks.
+    fun cancelSelection() {
+        val savedMembers = editingSetId?.let { id ->
+            practiceSets.firstOrNull { it.id == id }?.members
+        }
+        if (hasUnsavedSelection(selectedValues, savedMembers)) {
+            showDiscardPrompt = true
+        } else {
+            exitSelection()
+        }
     }
 
     // When a set-launched quiz/flashcard closes, the ViewModel raises a one-shot
@@ -498,7 +513,7 @@ fun LibraryScreen(
     // tab) rather than closing the whole library (LIFO — enabled only in its
     // own state). The Sets tab itself does not capture Back — like the other
     // tabs, Back closes the Library.
-    BackHandler(enabled = selectionMode) { exitSelection() }
+    BackHandler(enabled = selectionMode) { cancelSelection() }
 
     // Scope to the active script and the three opt-ins first (the selector +
     // toggles are the "what am I studying" controls), then apply the free-text
@@ -643,7 +658,7 @@ fun LibraryScreen(
                 },
                 onDeselectAll = { selectedValues.clear() },
                 onSave = { showNameDialog = true },
-                onCancel = { exitSelection() },
+                onCancel = { cancelSelection() },
             )
 
             else -> Column(modifier = Modifier.fillMaxSize()) {
@@ -941,6 +956,19 @@ fun LibraryScreen(
                     onSelectBrushEffect = onSelectBrushEffect,
                 )
             }
+        }
+
+        if (showDiscardPrompt) {
+            AlertDialog(
+                onDismissRequest = { showDiscardPrompt = false },
+                title = { Text("Discard selection?") },
+                confirmButton = {
+                    TextButton(onClick = { exitSelection() }) { Text("Discard") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDiscardPrompt = false }) { Text("Keep editing") }
+                },
+            )
         }
 
         if (showNameDialog) {
@@ -2187,6 +2215,13 @@ private fun LibraryRow(
 
 // ---- Practice-set selection mode & manager -----------------------------
 
+/**
+ * Whether leaving the set builder would lose picks. [savedMembers] is the
+ * edited set's stored members, or null for a new set. Order doesn't count.
+ */
+internal fun hasUnsavedSelection(selected: List<String>, savedMembers: List<String>?): Boolean =
+    if (savedMembers == null) selected.isNotEmpty() else selected.toSet() != savedMembers.toSet()
+
 /** One selectable entry (character glyph or word kana) shown during selection. */
 private data class SelectionRow(
     val value: String,
@@ -2294,24 +2329,20 @@ private fun SelectionModeContent(
     var excludeUnstudied by remember { mutableStateOf(true) }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // Two rows: sharing one with all seven controls left the title "…" and
+        // the count "2 …" at 384dp.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                .padding(start = 4.dp, end = 12.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-          // Compact the icon buttons (40dp, no 48dp min-touch reservation) so the
-          // title + search/sort/grid/All/None/Save all fit one row without the
-          // title column being crushed into an ugly multi-line wrap.
-          CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-            IconButton(onClick = onCancel, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = onCancel) {
                 Icon(imageVector = Icons.Filled.Close, contentDescription = "Cancel selection")
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    // One line (ellipsized) so the crowded action row never forces
-                    // an ugly wrap; the "N selected" line below carries the count.
                     text = if (editing) "Edit $noun" else "Select $noun",
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
@@ -2325,6 +2356,19 @@ private fun SelectionModeContent(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            Button(
+                onClick = onSave,
+                enabled = selectedValues.isNotEmpty(),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+            ) { Text("Save") }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 12.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             // Search the selectable list by glyph / reading / meaning. Toggles a
             // full-width field below the header; closing it clears the query.
             IconButton(
@@ -2370,6 +2414,7 @@ private fun SelectionModeContent(
                     }
                 }
             }
+            Spacer(modifier = Modifier.weight(1f))
             Box {
                 TextButton(
                     onClick = {
@@ -2464,12 +2509,6 @@ private fun SelectionModeContent(
                 onClick = onDeselectAll,
                 contentPadding = PaddingValues(horizontal = 8.dp),
             ) { Text("None") }
-            Button(
-                onClick = onSave,
-                enabled = selectedValues.isNotEmpty(),
-                contentPadding = PaddingValues(horizontal = 12.dp),
-            ) { Text("Save") }
-          }
         }
         if (searching) {
             PracticeSetSearchField(
@@ -3456,7 +3495,8 @@ private fun SetManagerRow(
                     val actionStyle = MaterialTheme.typography.labelLarge
                     val scale = rememberUniformTextScale(
                         labels = actions.map { it.first },
-                        style = actionStyle,
+                        // Measured bold, the widest weight used below.
+                        style = actionStyle.copy(fontWeight = FontWeight.Bold),
                         availableWidth = maxWidth,
                         // 12dp content padding + the row's 4dp spacing = 16dp
                         // per button, plus 2dp of slack for per-label pixel
@@ -3477,8 +3517,17 @@ private fun SetManagerRow(
                             actionStyle.lineHeight
                         },
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        actions.forEach { (label, action) ->
+                    // Never red here: on the score-tinted card it measured as
+                    // low as 3.06:1. Weight separates the two study actions
+                    // from the three that manage the set.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        actions.forEachIndexed { index, (label, action) ->
+                            val studies = index < 2
+                            // Delete sits apart, at the far end.
+                            if (index == actions.lastIndex) Spacer(modifier = Modifier.weight(1f))
                             TextButton(
                                 onClick = action,
                                 // TextButton's default 58dp min width defeats
@@ -3492,6 +3541,12 @@ private fun SetManagerRow(
                                 Text(
                                     text = label,
                                     style = shrunkStyle,
+                                    fontWeight = if (studies) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (studies) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     maxLines = 1,
                                     softWrap = false,
                                 )
