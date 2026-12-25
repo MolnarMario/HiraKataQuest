@@ -119,4 +119,12 @@ class StrokeAttributionTest {
         assertEquals(listOf(left1, left2), groups[0])
         assertEquals(listOf(right1), groups[1])
     }
+
+    @Test
+    fun `boundary start owns the whole overshoot even when centroid crosses`() {
+        val stroke = listOf(Pt(100f, 45f), Pt(170f, 50f), Pt(210f, 55f))
+        val groups = StrokeAttribution.groupByCell(listOf(stroke), listOf(leftCell, rightCell))
+        assertEquals(listOf(stroke), groups.first())
+        assertTrue(groups.last().isEmpty())
+    }
 }

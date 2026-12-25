@@ -39,4 +39,11 @@ class GithubAppUpdaterTest {
     fun higherMinorBeatsLowerPatch() {
         assertTrue(GithubAppUpdater.isNewer(remote = "v0.2", current = "0.1.9"))
     }
+
+    @Test
+    fun selectNamedReleaseEvenIfAnotherApkComesFirst() {
+        val assets = mapOf("debug.apk" to "debug", "HiraKataQuest.apk" to "release")
+        org.junit.Assert.assertEquals("release", GithubAppUpdater.selectReleaseApk(assets, "v1"))
+        org.junit.Assert.assertNull(GithubAppUpdater.selectReleaseApk(mapOf("other.apk" to "wrong"), "v1"))
+    }
 }

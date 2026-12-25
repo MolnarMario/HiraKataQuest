@@ -6,6 +6,7 @@ package com.hive.hiragana.domain.model
  * strings (for [PracticeSetType.WORDS]).
  */
 data class DefaultSetSpec(
+    val seedId: String,
     val name: String,
     val type: PracticeSetType,
     val script: Script,
@@ -14,7 +15,7 @@ data class DefaultSetSpec(
 
 /**
  * The built-in default practice sets seeded once into every user's library
- * (see `PracticeViewModel.seedDefaultSetsIfNeeded`). They replace the removed
+ * (see `PracticeSetDao.seed`). They replace the removed
  * guided-study flow with a structured, ready-made set of things to practice.
  *
  * For each script we seed:
@@ -88,20 +89,20 @@ object DefaultPracticeSets {
             rows.forEach { (name, glyphString) ->
                 val members = glyphString.map { it.toString() }.filter { it in glyphs }
                 if (members.isNotEmpty()) {
-                    specs += DefaultSetSpec(name, PracticeSetType.CHARACTERS, script, members)
+                    specs += DefaultSetSpec("${script.key}/row/${glyphString.first()}", name, PracticeSetType.CHARACTERS, script, members)
                 }
             }
 
             // Advanced categories, derived and partitioned by priority.
-            fun category(name: String, predicate: (HiraganaCharacter) -> Boolean) {
+            fun category(id: String, name: String, predicate: (HiraganaCharacter) -> Boolean) {
                 val members = scriptChars.filter(predicate).map { it.character }
                 if (members.isNotEmpty()) {
-                    specs += DefaultSetSpec(name, PracticeSetType.CHARACTERS, script, members)
+                    specs += DefaultSetSpec("${script.key}/$id", name, PracticeSetType.CHARACTERS, script, members)
                 }
             }
-            category("Extended (っ ァ)") { it.isExtended }
-            category("Combined (ゃゅょ)") { it.isYoon && !it.isExtended }
-            category("Voiced (゛゜)") {
+            category("extended", "Extended (っ ァ)") { it.isExtended }
+            category("combined", "Combined (ゃゅょ)") { it.isYoon && !it.isExtended }
+            category("voiced", "Voiced (゛゜)") {
                 it.kind != KanaKind.BASE && !it.isYoon && !it.isExtended
             }
 
@@ -109,7 +110,7 @@ object DefaultPracticeSets {
             wordSets.forEach { (name, kana) ->
                 val members = kana.filter { it in wordKana }
                 if (members.isNotEmpty()) {
-                    specs += DefaultSetSpec(name, PracticeSetType.WORDS, script, members)
+                    specs += DefaultSetSpec("${script.key}/words/${kana.first()}", name, PracticeSetType.WORDS, script, members)
                 }
             }
         }

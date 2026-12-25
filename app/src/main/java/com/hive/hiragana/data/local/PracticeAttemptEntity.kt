@@ -1,5 +1,6 @@
 package com.hive.hiragana.data.local
 
+import androidx.room.Index
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
@@ -18,7 +19,7 @@ import androidx.room.PrimaryKey
  * row predates the honest-scoring rework and its dials are on the old
  * (pre-2026-08-02) scale — that null is the cutover marker.
  */
-@Entity(tableName = "practice_history")
+@Entity(tableName = "practice_history", indices = [Index("character")])
 data class PracticeAttemptEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val character: String,

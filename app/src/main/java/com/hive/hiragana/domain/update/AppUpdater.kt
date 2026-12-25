@@ -17,6 +17,8 @@ data class UpdateInfo(
  * the "Update available" dialog. A quiet check that finds nothing stays [Idle]
  * (no dialog); [UpToDate] is only used for an explicit user-triggered check.
  */
+class UpdateHandoffException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
 sealed interface UpdateState {
     data object Idle : UpdateState
     data object Checking : UpdateState

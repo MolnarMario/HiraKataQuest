@@ -150,4 +150,16 @@ class SheetGridTest {
         assertTrue("side ${l.side} !<= 0.8*${xl.side}", l.side <= xl.side * 0.8f)
         assertTrue(l.copies > 1)
     }
+
+    @Test
+    fun `long words wrap within phone and enlarged font bounds`() {
+        for (count in 7..11) for (height in listOf(160f, 260f, 320f)) {
+            val grid = planSheetGrid(PracticeLayout.SINGLE, count, 340f, height, 10f, 18f, 40f)
+            assertTrue(grid.side >= 40f)
+            assertTrue(grid.lines > 1)
+            assertTrue(grid.lines * grid.cellsPerLine >= count)
+            assertTrue((grid.side + 10) * grid.cellsPerLine <= 350.01f)
+            assertTrue((grid.side + 10) * grid.lines <= height + 10.01f)
+        }
+    }
 }

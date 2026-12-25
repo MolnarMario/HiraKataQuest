@@ -116,6 +116,7 @@ fun PracticeScreen(
     // flips the button from "download" to "play" without a restart.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshTtsAvailability()
+        viewModel.resumeUpdate()
     }
 
     // One-shot user messages (e.g. the result of "generate a set from my strong
@@ -259,8 +260,9 @@ fun PracticeScreen(
 
             Route.QUIZ -> {
                 BackHandler { viewModel.closeQuiz() }
+                val quiz = uiState.quiz ?: return@Surface
                 QuizScreen(
-                    quiz = uiState.quiz ?: return@Surface,
+                    quiz = quiz,
                     // Bound to the selected source (the active-script scope, or
                     // a saved set) so the count presets, the "All" label, and
                     // the stepper match the pool startQuiz will build.
@@ -281,7 +283,7 @@ fun PracticeScreen(
                         // Pass the per-kana cells too so a WORD quiz item scores
                         // cell-by-cell (harmless for a single character).
                         viewModel.quizSubmit(
-                            canvasState.currentSession,
+                            canvasState.submittedSession(),
                             canvasState.lastCell,
                             canvasState.kanaCellRects,
                         )
@@ -305,8 +307,8 @@ fun PracticeScreen(
                     onReadingResult = viewModel::readingResult,
                     onSetAnswerStyle = viewModel::setReadingAnswerStyle,
                     onSetReadingDirection = viewModel::setReadingDirection,
-                    distractorPool = uiState.quizDistractorPool(uiState.quiz?.selectedSetId),
-                    readingPool = uiState.quizReadingPool(uiState.quiz?.selectedSetId),
+                    distractorPool = quiz.options.glyphs,
+                    readingPool = quiz.options.readings,
                     onSetTestMeaning = viewModel::setReadingTestMeaning,
                     onSetShowHints = viewModel::setShowHints,
                     onSetShowStrokeDemo = viewModel::setShowStrokeDemo,
@@ -415,8 +417,9 @@ fun PracticeScreen(
                     appearance = uiState.appearance,
                     onSetAppearance = viewModel::setAppearance,
                     practiceSets = uiState.practiceSets,
-                    onSaveSet = viewModel::savePracticeSet,
-                    onUpdateSetMembers = viewModel::updatePracticeSetMembers,
+                    onSaveDraft = viewModel::saveSetDraft,
+                    setSave = uiState.setSave,
+                    onClearSave = viewModel::clearSetSave,
                     onRenameSet = viewModel::renamePracticeSet,
                     onDeleteSet = viewModel::deletePracticeSet,
                     onLaunchSetQuiz = { id ->
@@ -465,6 +468,19 @@ fun PracticeScreen(
 
             // Update-available overlay — a Dialog window, so it floats over any
             // branch above (incl. the opening/home screen where it usually appears).
+            uiState.storageError?.let { message ->
+                AlertDialog(
+                    onDismissRequest = {},
+                    title = { Text("Storage problem") },
+                    text = { Text(message) },
+                    confirmButton = {
+                        TextButton(onClick = { viewModel.resolveStorageError(true) }) { Text("Retry") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { viewModel.resolveStorageError(false) }) { Text("Dismiss") }
+                    },
+                )
+            }
             UpdateDialog(
                 state = uiState.updateState,
                 onUpdate = viewModel::startUpdate,
@@ -481,7 +497,7 @@ private enum class Route { LOADING, ERROR, OPENING, QUIZ, FLASHCARDS, LIBRARY, P
 
 private val PracticeUiState.route: Route
     get() = when {
-        isLoading -> Route.LOADING
+        isLoading && appMode != null -> Route.LOADING
         errorMessage != null -> Route.ERROR
         appMode == null -> Route.OPENING
         quiz != null -> Route.QUIZ
@@ -578,6 +594,7 @@ private fun PracticeContent(
             val hasKanji = uiState.kanjiHintsEnabled && activeWord?.kanji != null
             val scoredSheet = uiState.isScoredSheet
             TracingCanvas(
+                inputEnabled = !uiState.freeSubmitted,
                 canvasState = canvasState,
                 characters = uiState.canvasGlyphs,
                 showGrid = uiState.isGridEnabled,
@@ -629,7 +646,9 @@ private fun PracticeContent(
                 },
                 footer = {
                     val avg = uiState.lastWordAverage
-                    if (isWordSheet && wordScores != null && avg != null) {
+                    if (wordScores != null && avg == null) {
+                        Text(if (uiState.incompleteWord) "Incomplete · ${wordScores.size} scored" else "Reference unavailable")
+                    } else if (isWordSheet && wordScores != null && avg != null) {
                         WordAverageCard(
                             average = avg,
                             scoredCount = wordScores.size,
@@ -716,7 +735,7 @@ private fun PracticeContent(
             onSubmit = {
                 view.confirmHaptic()
                 viewModel.freeSubmit(
-                    canvasState.currentSession,
+                    canvasState.submittedSession(),
                     canvasState.lastCell,
                     canvasState.kanaCellRects,
                 )

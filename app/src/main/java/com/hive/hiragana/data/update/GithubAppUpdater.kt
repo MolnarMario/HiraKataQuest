@@ -1,5 +1,8 @@
 package com.hive.hiragana.data.update
 
+import com.hive.hiragana.domain.update.UpdateHandoffException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -39,13 +42,15 @@ class GithubAppUpdater(private val context: Context) : AppUpdater {
             if (tag.isBlank() || !isNewer(remote = tag, current = BuildConfig.VERSION_NAME)) {
                 return@withContext null
             }
-            val apkUrl = firstApkAssetUrl(release) ?: return@withContext null
+            val apkUrl = releaseApkUrl(release, tag) ?: return@withContext null
             val notes = release.optString("body").trim()
             UpdateInfo(
                 versionName = tag.trimStart('v', 'V').ifBlank { tag },
                 notes = notes.ifBlank { "A new version is available." },
                 apkUrl = apkUrl,
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Update check failed", e)
             null
@@ -69,6 +74,7 @@ class GithubAppUpdater(private val context: Context) : AppUpdater {
                         val buffer = ByteArray(64 * 1024)
                         var lastPct = -1
                         while (true) {
+                            ensureActive()
                             val read = input.read(buffer)
                             if (read < 0) break
                             output.write(buffer, 0, read)
@@ -87,7 +93,7 @@ class GithubAppUpdater(private val context: Context) : AppUpdater {
                 // to EOF) would otherwise be handed to the installer as a
                 // truncated APK, which fails with an opaque parse error. Reject
                 // it here when we know the expected size.
-                if (total > 0 && downloaded != total) {
+                if (downloaded == 0L || (total > 0 && downloaded != total)) {
                     out.delete()
                     throw IOException("Truncated APK download: got $downloaded of $total bytes")
                 }
@@ -105,8 +111,7 @@ class GithubAppUpdater(private val context: Context) : AppUpdater {
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
             Uri.parse("package:${context.packageName}"),
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
-            .onFailure { Log.w(TAG, "Could not open install-permission settings", it) }
+        launch(intent, "Couldn’t open Settings. Allow installs for this app in Settings and try again.")
     }
 
     override fun install(apk: File) {
@@ -116,21 +121,27 @@ class GithubAppUpdater(private val context: Context) : AppUpdater {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching { context.startActivity(intent) }
-            .onFailure { Log.w(TAG, "Could not launch installer", it) }
+        launch(intent, "Couldn’t open the package installer. Check that it’s enabled and try again.")
     }
 
-    // --- helpers ---
+    private fun launch(intent: Intent, message: String) {
+        try {
+            context.startActivity(intent)
+        } catch (e: RuntimeException) {
+            throw UpdateHandoffException(message, e)
+        }
+    }
 
-    private fun firstApkAssetUrl(release: JSONObject): String? {
+    private fun releaseApkUrl(release: JSONObject, tag: String): String? {
         val assets = release.optJSONArray("assets") ?: return null
-        for (i in 0 until assets.length()) {
-            val asset = assets.optJSONObject(i) ?: continue
-            if (asset.optString("name").endsWith(".apk", ignoreCase = true)) {
-                asset.optString("browser_download_url").takeIf { it.isNotBlank() }?.let { return it }
+        val urls = buildMap {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val url = asset.optString("browser_download_url")
+                if (url.isNotBlank()) put(asset.optString("name"), url)
             }
         }
-        return null
+        return selectReleaseApk(urls, tag)
     }
 
     private fun httpGetString(urlStr: String): String {
@@ -163,6 +174,10 @@ class GithubAppUpdater(private val context: Context) : AppUpdater {
         private const val REPO = "MolnarMario/HiraKataQuest-releases"
         private const val LATEST_RELEASE_URL =
             "https://api.github.com/repos/$REPO/releases/latest"
+
+        internal fun selectReleaseApk(urls: Map<String, String>, tag: String): String? =
+            urls["HiraKataQuest.apk"] ?: urls["HiraKataQuest-$tag.apk"]
+                ?: urls["HiraKataQuest-${tag.trimStart('v', 'V')}.apk"]
 
         /**
          * True when [remote] (a release tag like "v0.1.2") represents a higher

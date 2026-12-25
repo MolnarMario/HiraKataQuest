@@ -9,8 +9,8 @@ import kotlinx.coroutines.flow.Flow
  * RoomPracticeRepository (local Room database).
  */
 interface PracticeRepository {
-    /** Stores [attempt] and returns its new row id, for a later [updateHeadline]. */
-    suspend fun recordAttempt(attempt: PracticeAttempt): Long
+    /** Stores one answer atomically and returns row IDs in order for [updateHeadline]. */
+    suspend fun recordAttempts(attempts: List<PracticeAttempt>): List<Long>
 
     /**
      * Backfills the headline the learner was shown, once the asynchronous

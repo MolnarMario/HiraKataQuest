@@ -1,0 +1,120 @@
+package com.hive.hiragana
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import com.hive.hiragana.domain.model.AppMode
+import com.hive.hiragana.domain.model.AppearanceMode
+import com.hive.hiragana.domain.model.PracticeSetType
+import com.hive.hiragana.domain.model.Script
+import com.hive.hiragana.presentation.viewmodels.*
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+
+class PracticeSmokeTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    private lateinit var vm: PracticeViewModel
+
+    @Before
+    fun load() {
+        ui.runOnIdle {
+            vm = ViewModelProvider(ui.activity, PracticeViewModel.Factory)[PracticeViewModel::class.java]
+        }
+        ui.waitUntil(30_000) { !vm.uiState.value.isLoading }
+        assertNull(vm.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun reverseQuestionAndDeckPromptUniqueness() {
+        val state = vm.uiState.value
+        for (script in Script.entries) {
+            val deck = state.characters.filter { it.script == script }
+            val prompts = deck.map { CharQuizItem(it).recallPrompt }
+            assertEquals(deck.size, prompts.distinct().size)
+            assertFalse(prompts.contains("ー"))
+        }
+        ui.runOnIdle {
+            vm.setAppMode(AppMode.READING)
+            vm.setActiveScript(Script.KATAKANA)
+            vm.savePracticeSet("Recall", PracticeSetType.CHARACTERS, Script.KATAKANA, listOf("ヰ", "ウィ"))
+        }
+        ui.waitUntil(10_000) { vm.uiState.value.practiceSets.any { it.name == "Recall" } }
+        ui.runOnIdle {
+            vm.openQuiz(vm.uiState.value.practiceSets.first { it.name == "Recall" }.id, QuizKind.READING)
+            vm.setReadingDirection(ReadingDirection.ROMAJI_TO_KANA)
+            vm.setShowHints(false)
+            vm.startQuiz()
+        }
+        val item = vm.uiState.value.quiz!!.current!!
+        ui.onNodeWithText(item.recallPrompt).assertIsDisplayed()
+        ui.onNodeWithText(item.answer).performClick()
+        ui.runOnIdle { assertEquals(100, vm.uiState.value.quiz!!.results[item.key]) }
+    }
+
+    @Test
+    fun submitLocksInkAndShowsSummary() {
+        ui.runOnIdle {
+            vm.setAppMode(AppMode.WRITING)
+            vm.openQuiz()
+            vm.setQuizCount(1)
+            vm.startQuiz()
+        }
+        val area = ui.onNodeWithTag("writing-area")
+        area.performTouchInput { swipe(center, center + Offset(40f, 60f)) }
+        ui.onNodeWithText("Submit").performClick()
+        ui.waitForIdle()
+        val key = vm.uiState.value.quiz!!.current!!.key
+        ui.waitUntil(5_000) { vm.uiState.value.quiz!!.results[key] != null }
+        area.performTouchInput { swipe(center, center - Offset(60f, 40f)) }
+        ui.onNodeWithText("Finish").performClick()
+        ui.onNodeWithText("Quiz complete").assertIsDisplayed()
+        ui.waitUntil(5_000) { vm.uiState.value.quiz!!.pending.isEmpty() }
+        ui.onNodeWithText(vm.uiState.value.quiz!!.results.getValue(key).toString()).assertExists()
+    }
+
+    @Test
+    fun editSetAndKeepDiscardPromptAcrossRecreation() {
+        ui.runOnIdle {
+            vm.setAppMode(AppMode.WRITING)
+            vm.setLibrarySection(2)
+        }
+        ui.waitUntil(15_000) { vm.uiState.value.practiceSets.isNotEmpty() }
+        ui.onAllNodesWithText("Edit").onFirst().performClick()
+        ui.onNodeWithText("None").performClick()
+        ui.activityRule.scenario.recreate()
+        ui.onNodeWithContentDescription("Cancel selection").performClick()
+        ui.onNodeWithText("Discard selection?").assertIsDisplayed()
+        ui.onNodeWithText("Keep editing").performClick()
+        ui.onNodeWithText("0 selected").assertExists()
+    }
+
+    @Test
+    fun longWordFeedbackAndUndoInBothThemes() {
+        val word = vm.uiState.value.allWords.first { it.kana == "よろしくおねがいします" }
+        for (theme in listOf(AppearanceMode.LIGHT, AppearanceMode.DARK)) {
+            ui.runOnIdle {
+                vm.setAppMode(AppMode.WRITING)
+                vm.setActiveScript(Script.HIRAGANA)
+                vm.setAppearance(theme)
+                vm.practiceWord(word)
+            }
+            val area = ui.onNodeWithTag("writing-area")
+            area.assertIsDisplayed()
+            // The first row is flush with the score strip. Sweep across the
+            // middle of its first cell without relying on a particular density.
+            fun stroke() = area.performTouchInput {
+                swipe(Offset(width * 0.13f, width * 0.07f), Offset(width * 0.16f, width * 0.12f))
+            }
+            stroke()
+            ui.onNodeWithText("Undo").performClick()
+            stroke()
+            ui.onNodeWithText("Submit").performClick()
+            ui.waitUntil(5_000) { vm.uiState.value.incompleteWord && vm.uiState.value.lastWordScores != null }
+            ui.onNodeWithText("Incomplete", substring = true).assertIsDisplayed()
+            ui.runOnIdle { assertEquals(1, vm.uiState.value.lastWordScores!!.size) }
+        }
+    }
+}

@@ -1,5 +1,7 @@
 package com.hive.hiragana.drawing.canvas
 
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -72,10 +74,23 @@ class CanvasState {
 
     val completedPaths: SnapshotStateList<Path> = mutableStateListOf()
 
-    var activePath: Path? by mutableStateOf(null)
-        private set
+    // Movement invalidates only the ink layer. Build the ribbon on its next
+    // draw, coalescing any number of input batches without dropping samples.
+    private var revision by mutableIntStateOf(0)
+    private var renderedRevision = -1
+    private var preview: Path? = null
+    val activePath: Path?
+        get() {
+            val current = revision
+            val stroke = activeStroke ?: return null
+            if (renderedRevision != current) {
+                preview = buildActivePath(stroke)
+                renderedRevision = current
+            }
+            return preview
+        }
 
-    private var activeStroke: UserStroke? = null
+    private var activeStroke: UserStroke? by mutableStateOf(null)
 
     /**
      * First sampled point of the in-progress stroke, or null when none is
@@ -86,8 +101,7 @@ class CanvasState {
         get() = activeStroke?.points?.firstOrNull()
 
     /** True when there is anything on the canvas (used to enable buttons). */
-    val hasInk: Boolean
-        get() = completedPaths.isNotEmpty() || activePath != null
+    val hasInk by derivedStateOf { completedPaths.isNotEmpty() || activeStroke != null }
 
     /** True when there is a committed stroke [undoLastStroke] could remove. */
     val canUndo: Boolean
@@ -99,15 +113,19 @@ class CanvasState {
 
         val stroke = UserStroke(points = mutableListOf(point))
         activeStroke = stroke
-        activePath = buildActivePath(stroke)
+        revision++
     }
 
     fun extendStroke(points: List<StrokePoint>) {
         val stroke = activeStroke ?: return
         if (points.isEmpty()) return
         stroke.points.addAll(points)
-        // Reassigning a fresh Path is what triggers the redraw.
-        activePath = buildActivePath(stroke)
+        revision++
+    }
+
+    fun submittedSession(): DrawingSession {
+        finishStroke()
+        return currentSession
     }
 
     fun finishStroke() {
@@ -117,12 +135,12 @@ class CanvasState {
 
     fun cancelStroke() {
         activeStroke = null
-        activePath = null
+        preview = null
     }
 
     fun clear() {
         activeStroke = null
-        activePath = null
+        preview = null
         completedPaths.clear()
         currentSession = DrawingSession()
     }
@@ -183,7 +201,7 @@ class CanvasState {
         }
         activeStroke?.let { stroke ->
             remap(stroke)
-            activePath = buildActivePath(stroke)
+            revision++
         }
     }
 
@@ -197,8 +215,8 @@ class CanvasState {
 
     private fun commitStroke(stroke: UserStroke) {
         currentSession.strokes.add(stroke)
-        completedPaths.add(buildActivePath(stroke))
+        completedPaths.add(checkNotNull(activePath))
         activeStroke = null
-        activePath = null
+        preview = null
     }
 }
