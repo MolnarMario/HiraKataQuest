@@ -52,7 +52,7 @@ val DarkOutline = Color(0xFF968F92)
 // Canvas ("paper") — dark appearance (see KanaColors.kt). The paper sits a
 // step LIGHTER than DarkBackground so the sheet still reads as a card.
 val NightPaper = Color(0xFF1F1D1F)
-val InkChalk = Color(0xFFEFE7DA)
+val InkChalk = Color(0xFFE9EAEC)
 val NightGhost = Color(0xFF4A4649)
 val NightGridBorder = Color(0xFF6C676A)
 val NightGridGuide = Color(0xFF373437)

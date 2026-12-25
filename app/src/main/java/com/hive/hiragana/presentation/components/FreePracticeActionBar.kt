@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -60,7 +62,7 @@ fun FreePracticeActionBar(
     ) {
         if (repetitionMode || !scoringEnabled) {
             // No single-character score to give — either a multi-copy
-            // worksheet, or scoring turned Off in Study Scope. Skip the
+            // worksheet, or scoring turned Off in Options. Skip the
             // Submit/Again step: just Undo/Clear and move on. Next exists only
             // for the character deck; single-word practice has nothing to
             // advance to, so Undo · Clear fill the row.
@@ -95,6 +97,7 @@ fun FreePracticeActionBar(
             Button(
                 onClick = { if (hasInk) onSubmit() else onNext() },
                 enabled = hasInk || canAdvance,
+                colors = mainActionColors(skip = !hasInk && canAdvance),
                 modifier = Modifier.weight(2f),
                 contentPadding = CompactPadding,
             ) {
@@ -147,3 +150,12 @@ private fun RowScope.UndoButton(canUndo: Boolean, onUndo: () -> Unit) {
 private fun BarLabel(text: String) {
     AutoShrinkText(text = text)
 }
+
+/**
+ * Colors for the button that is "Skip" on an empty canvas and "Submit" or
+ * "Next" otherwise. Skip goes gray: solid red is for the main action, and
+ * skipping isn't it. One button that recolors, so it never moves or resizes.
+ */
+@Composable
+internal fun mainActionColors(skip: Boolean): ButtonColors =
+    if (skip) ButtonDefaults.filledTonalButtonColors() else ButtonDefaults.buttonColors()

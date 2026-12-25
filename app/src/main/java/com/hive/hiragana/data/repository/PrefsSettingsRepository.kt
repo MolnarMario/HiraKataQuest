@@ -285,7 +285,7 @@ class PrefsSettingsRepository(context: Context) : SettingsRepository {
         const val DEFAULT_INK_ARGB: Int = 0xFF20222E.toInt()
 
         // Dark-appearance default ARGB = presentation.theme.InkChalk
-        // (0xFFEFE7DA); hardcoded for the same no-Compose-dep reason.
-        const val DEFAULT_INK_DARK_ARGB: Int = 0xFFEFE7DA.toInt()
+        // (0xFFE9EAEC); hardcoded for the same no-Compose-dep reason.
+        const val DEFAULT_INK_DARK_ARGB: Int = 0xFFE9EAEC.toInt()
     }
 }

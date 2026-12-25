@@ -4,7 +4,6 @@ import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
@@ -17,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialogDefaults
@@ -38,9 +39,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.hive.hiragana.presentation.theme.LocalKanaColors
+import kotlin.math.abs
 
 /**
  * One-tap rainbow preset swatches. The FIRST swatch — the active theme's
@@ -51,14 +56,18 @@ import com.hive.hiragana.presentation.theme.LocalKanaColors
  * dark sheet anyway.
  */
 private val RainbowSwatches = listOf(
-    Color(0xFFE53935), // red
-    Color(0xFFFB8C00), // orange
-    Color(0xFFFBC02D), // yellow
-    Color(0xFF43A047), // green
-    Color(0xFF1E88E5), // blue
-    Color(0xFF3949AB), // indigo
-    Color(0xFF8E24AA), // violet
+    "Red" to Color(0xFFE53935),
+    "Orange" to Color(0xFFFB8C00),
+    "Yellow" to Color(0xFFFBC02D),
+    "Green" to Color(0xFF43A047),
+    "Blue" to Color(0xFF1E88E5),
+    "Indigo" to Color(0xFF3949AB),
+    "Violet" to Color(0xFF8E24AA),
 )
+
+/** The same color up to the rounding of a trip through HSV floats. */
+private fun Color.isSameInk(other: Color): Boolean =
+    abs(red - other.red) < 0.01f && abs(green - other.green) < 0.01f && abs(blue - other.blue) < 0.01f
 
 /**
  * A compact HSV brush-color picker in a dialog — a saturation/value square, a
@@ -81,8 +90,9 @@ fun BrushColorPicker(
     var value by remember { mutableFloatStateOf(seed[2]) }      // 0..1
     val current = Color.hsv(hue, sat, value)
     val outline = MaterialTheme.colorScheme.outline
+    val ring = MaterialTheme.colorScheme.primary
     // First preset = the active theme's default ink (charcoal light / chalk dark).
-    val presetSwatches = listOf(LocalKanaColors.current.defaultInk) + RainbowSwatches
+    val presetSwatches = listOf("Default" to LocalKanaColors.current.defaultInk) + RainbowSwatches
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -120,22 +130,29 @@ fun BrushColorPicker(
                 // colour. Each takes an equal share of the row width (weight),
                 // so the whole set always fits and every swatch is the same size.
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    presetSwatches.forEach { swatch ->
+                    presetSwatches.forEach { (name, swatch) ->
+                        val selected = current.isSameInk(swatch)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .aspectRatio(1f)
                                 .clip(CircleShape)
-                                .background(swatch)
-                                .border(1.dp, outline, CircleShape)
-                                .clickable {
+                                // The ring sits apart from the swatch, so it
+                                // shows on every color. Its room is always
+                                // reserved: selecting never resizes a swatch.
+                                .border(2.dp, if (selected) ring else Color.Transparent, CircleShape)
+                                .selectable(selected = selected, role = Role.RadioButton) {
                                     val hsv = FloatArray(3).also { AndroidColor.colorToHSV(swatch.toArgb(), it) }
                                     hue = hsv[0]; sat = hsv[1]; value = hsv[2]
-                                },
+                                }
+                                .semantics { contentDescription = name }
+                                .padding(4.dp)
+                                .background(swatch, CircleShape)
+                                .border(1.dp, outline, CircleShape),
                         )
                     }
                 }

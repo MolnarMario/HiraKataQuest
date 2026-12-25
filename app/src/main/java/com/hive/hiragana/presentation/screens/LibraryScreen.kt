@@ -2,6 +2,7 @@ package com.hive.hiragana.presentation.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.clickable
@@ -76,6 +77,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -269,7 +275,7 @@ private fun readingSubtitle(stat: ReadingProgress?): String {
  * **Chrome layout (redesigned):** the header is a single Material 3
  * [TopAppBar] — back, title, and three actions: a collapsible search
  * (its field takes over the title slot while active), a Filter action that
- * opens the "Study scope" [ModalBottomSheet], and the "Quiz me!" CTA. All
+ * opens the Options [ModalBottomSheet], and the "Quiz me!" CTA. All
  * the "what am I studying" scope controls (Hiragana/Katakana selector +
  * the three advanced-kana opt-ins) live in that sheet rather than stacked
  * down the screen, so the idle header is just the app bar + the tab row and
@@ -330,7 +336,7 @@ fun LibraryScreen(
     isGridView: Boolean = false,
     onSetGridView: (Boolean) -> Unit = {},
     // Traced-ghost form (Printed / Handwritten) + its setter, surfaced as a
-    // selector in the Study-scope sheet.
+    // selector in the Options sheet.
     appMode: AppMode = AppMode.WRITING,
     onSetAppMode: (AppMode) -> Unit = {},
     // Which tab to open on (0 = Characters, 1 = Words, 2 = Sets), seeded from
@@ -345,7 +351,7 @@ fun LibraryScreen(
     onSelectBrushColor: (Int) -> Unit = {},
     // The dark-appearance ink twin; the Options row edits whichever theme is
     // active. Default = InkChalk.
-    brushInkColorDark: Int = 0xFFEFE7DA.toInt(),
+    brushInkColorDark: Int = 0xFFE9EAEC.toInt(),
     onSelectBrushColorDark: (Int) -> Unit = {},
     brushEffect: BrushEffect = BrushEffect.BRUSH,
     onSelectBrushEffect: (BrushEffect) -> Unit = {},
@@ -365,7 +371,7 @@ fun LibraryScreen(
     kanjiHintsEnabled: Boolean = false,
     onSetKanjiHints: (Boolean) -> Unit = {},
     // Light/dark appearance (System / Light / Dark), shown at the bottom of
-    // the Study-scope sheet.
+    // the Options sheet.
     appearance: AppearanceMode = AppearanceMode.LIGHT,
     onSetAppearance: (AppearanceMode) -> Unit = {},
     practiceSets: List<PracticeSet> = emptyList(),
@@ -680,14 +686,17 @@ fun LibraryScreen(
                 onStartQuiz = onStartQuiz,
                 onClose = onClose,
                 // The Sets tab has no chart/grid form and its own inline sort,
-                // so the top-bar view toggle + list Sort menu hide there.
+                // so the top-bar view toggle hides there.
                 showViewToggle = selectedTab != 2,
                 isGridView = isGridView,
                 onToggleView = { onSetGridView(!isGridView) },
-                showSort = !gridMode && selectedTab != 2,
-                sortMode = listSort,
-                onSortSelected = { listSort = it },
-                sortOptions = if (appMode == AppMode.READING) READING_SORT_OPTIONS else ITEM_SORT_OPTIONS,
+                appMode = appMode,
+                activeScript = activeScript,
+                searchHint = when (selectedTab) {
+                    0 -> "Kana or romaji"
+                    1 -> "Kana, romaji or meaning"
+                    else -> "Set name"
+                },
             )
 
             // A full-width TabRow (equal thirds spanning the whole width) — a
@@ -763,48 +772,71 @@ fun LibraryScreen(
                 }
             }
 
-            // Category filter for the Words tab (hiragana only — the control
-            // hides itself when there are no categories). The dropdown ADDS
-            // categories; each selected one shows as a chip you can remove with
-            // its ✕. Removing the last chip restores the full list.
-            if (selectedTab == 1 && availableCategories.isNotEmpty()) {
+            // The slim row under the tabs: Sort (list view only, since the
+            // chart has a fixed gojūon order) and, on the Words tab, the
+            // category filter (hiragana only; it hides itself when there are no
+            // categories). The dropdown ADDS categories; each selected one
+            // shows as a chip you can remove with its ✕. Removing the last chip
+            // restores the full list. The Sets tab has its own header row.
+            val showSort = !gridMode && selectedTab != 2
+            val showCategories = selectedTab == 1 && availableCategories.isNotEmpty()
+            if (showSort || showCategories) {
+                val sortOptions =
+                    if (appMode == AppMode.READING) READING_SORT_OPTIONS else ITEM_SORT_OPTIONS
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                        .padding(start = if (showSort) 4.dp else 16.dp, end = 16.dp, top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    CategoryFilter(
-                        categories = availableCategories,
-                        selected = activeCategories.toSet(),
-                        onToggle = onToggleCategory,
-                        onClear = onClearCategories,
-                        fixedLabel = "Category",
-                    )
-                    // Removable chips (scroll horizontally if many are picked).
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        activeCategories.forEach { category ->
-                            InputChip(
-                                selected = true,
-                                onClick = { onToggleCategory(category) },
-                                label = {
-                                    Text(category.replaceFirstChar { it.uppercase() })
-                                },
-                                trailingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Remove $category filter",
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                },
-                            )
+                    if (showSort) {
+                        SortMenu(
+                            contentDescription = "Sort list",
+                            // Named after the current order, except where it
+                            // would take the category chips' room.
+                            label = if (showCategories) {
+                                null
+                            } else {
+                                sortOptions.firstOrNull { it.first == listSort }?.second
+                            },
+                            options = sortOptions,
+                            selected = listSort,
+                            onSelect = { listSort = it },
+                        )
+                    }
+                    if (showCategories) {
+                        CategoryFilter(
+                            categories = availableCategories,
+                            selected = activeCategories.toSet(),
+                            onToggle = onToggleCategory,
+                            onClear = onClearCategories,
+                            fixedLabel = "Category",
+                        )
+                        // Removable chips (scroll horizontally if many are picked).
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            activeCategories.forEach { category ->
+                                InputChip(
+                                    selected = true,
+                                    onClick = { onToggleCategory(category) },
+                                    label = {
+                                        Text(category.replaceFirstChar { it.uppercase() })
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Remove $category filter",
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -904,13 +936,20 @@ fun LibraryScreen(
                         }
                     }
 
-                    item {
-                        Text(
-                            text = "Tap anything to practice it freely.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
+                    val hasRows = if (selectedTab == 0) {
+                        filteredCharacters.isNotEmpty()
+                    } else {
+                        filteredWords.isNotEmpty()
+                    }
+                    if (hasRows) {
+                        item {
+                            Text(
+                                text = "Tap anything to practice it freely.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -999,10 +1038,9 @@ fun LibraryScreen(
 /**
  * The single header row. Back + title normally; while [searching] the title
  * slot becomes a borderless autofocused search field. Actions: search
- * toggle, list/chart view toggle, the [SortMenu] (list mode only, shown when
- * [showSort]), Filter (dotted when [scopeIsNonDefault]) opening the scope
- * sheet, and the "Quiz me!" CTA. The brush-ink-color picker moved into the
- * scope sheet. Window insets are zeroed because the host activity is not
+ * toggle, list/chart view toggle, Options (dotted when [scopeIsNonDefault])
+ * opening the Options sheet, and the "Quiz me!" CTA. The list's [SortMenu]
+ * lives in the slim row under the tabs. Window insets are zeroed because the host activity is not
  * edge-to-edge (the system already reserves the status-bar strip).
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1019,10 +1057,9 @@ private fun LibraryTopBar(
     showViewToggle: Boolean,
     isGridView: Boolean,
     onToggleView: () -> Unit,
-    showSort: Boolean,
-    sortMode: ItemSort,
-    onSortSelected: (ItemSort) -> Unit,
-    sortOptions: List<Pair<ItemSort, String>> = ITEM_SORT_OPTIONS,
+    appMode: AppMode,
+    activeScript: Script,
+    searchHint: String,
 ) {
     // No windowInsets override: the routing Box in PracticeScreen pads by
     // safeDrawing and CONSUMES those insets, so the app bar's default insets
@@ -1070,8 +1107,9 @@ private fun LibraryTopBar(
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (query.isEmpty()) {
                                 Text(
-                                    text = "Search",
+                                    text = searchHint,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1083,16 +1121,15 @@ private fun LibraryTopBar(
             } else {
                 // Shifted left by the same nudge as the back arrow so the gap
                 // between the arrow and "Library" is as tight as before the
-                // arrow moved. One line, never wrapped — shrinks to fit the
-                // slot left by the action cluster ("Libra…" on a 360dp-wide
-                // device otherwise), ellipsizing only below the shrink floor.
-                AutoShrinkText(
-                    text = "Library",
-                    style = LocalTextStyle.current,
-                    // A fixed 12dp floor: a 15sp floor itself doubled at a 2.0
-                    // font scale and still didn't fit, so the title showed "…".
-                    minFontSize = 12.dp.toNonScalingSp(),
-                    modifier = Modifier.offset(x = TitleNudge),
+                // arrow moved. The Sets tab has no view toggle, so the title
+                // keeps that button's room free there: it must fit the same
+                // width on every tab, or it would change size between them.
+                LibraryTitle(
+                    appMode = appMode,
+                    activeScript = activeScript,
+                    modifier = Modifier
+                        .offset(x = TitleNudge)
+                        .padding(end = if (showViewToggle) 0.dp else 40.dp),
                 )
             }
         },
@@ -1106,9 +1143,8 @@ private fun LibraryTopBar(
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                 // Search FIRST (leftmost action): expanding the field replaces
                 // the "Library" title text, and its close (✕) sits right
-                // beside the field. While searching, the view toggle, Sort
-                // menu, and "Quiz me!" hide so the narrow title slot gets
-                // real field width — on large-font devices the old always-on
+                // beside the field. While searching, the view toggle and
+                // "Quiz me!" hide so the narrow title slot gets real field width — on large-font devices the old always-on
                 // cluster squeezed the field down to ~2 visible characters.
                 // (The view toggle is a no-op during search anyway: a live
                 // query forces list mode.) Only ✕ and the scope filter stay,
@@ -1139,19 +1175,6 @@ private fun LibraryTopBar(
                         }
                     }
                 }
-                // Sort the list by scored history — list mode only (the chart
-                // has a fixed gojūon order). Takes the slot the brush-colour
-                // swatch used to hold; the brush colour now lives in the scope
-                // sheet as a labeled row.
-                if (showSort && !searching) {
-                    SortMenu(
-                        contentDescription = "Sort list",
-                        label = null,
-                        options = sortOptions,
-                        selected = sortMode,
-                        onSelect = onSortSelected,
-                    )
-                }
                 BadgedBox(
                     badge = { if (scopeIsNonDefault) Badge() },
                 ) {
@@ -1159,7 +1182,7 @@ private fun LibraryTopBar(
                         val tuneColor = LocalContentColor.current
                         Canvas(
                             modifier = Modifier.size(24.dp),
-                            contentDescription = "Study scope",
+                            contentDescription = "Options",
                         ) {
                             drawTuneGlyph(tuneColor)
                         }
@@ -1173,15 +1196,23 @@ private fun LibraryTopBar(
                         onClick = onStartQuiz,
                         // More end than start padding so "Quiz me!" isn't crammed
                         // against the button's right edge; a tighter icon→text gap
-                        // keeps the label close to the pencil.
+                        // keeps the label close to the icon.
                         contentPadding = PaddingValues(start = 10.dp, end = 16.dp),
                         modifier = Modifier.padding(start = 4.dp, end = 4.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Create,
-                            contentDescription = null,
-                            modifier = Modifier.size(ButtonDefaults.IconSize),
-                        )
+                        // The pencil only fits the quiz you write in.
+                        if (appMode == AppMode.WRITING) {
+                            Icon(
+                                imageVector = Icons.Filled.Create,
+                                contentDescription = null,
+                                modifier = Modifier.size(ButtonDefaults.IconSize),
+                            )
+                        } else {
+                            val quizColor = LocalContentColor.current
+                            Canvas(Modifier.size(ButtonDefaults.IconSize)) {
+                                drawQuizGlyph(quizColor)
+                            }
+                        }
                         Spacer(Modifier.width(6.dp))
                         // Grows with the font only up to 1.3x. Past that the
                         // button took the whole bar at a 2.0 font scale on a
@@ -1198,10 +1229,49 @@ private fun LibraryTopBar(
 }
 
 /**
- * The "Study scope" bottom-sheet body: the Hiragana/Katakana selector plus
- * the three advanced-kana opt-ins as switch rows (each with room for its
- * hint). Changes apply live via the callbacks — the ViewModel rebuilds the
- * session and re-scopes the lists — so there is no Apply button.
+ * "Library" over a small line naming what is on screen ("Reading · Hiragana"),
+ * since both tracks and both scripts share this layout. Each line stays on one
+ * line and shrinks to the slot the action buttons leave. Where the full second
+ * line doesn't fit (360dp phones) it names just the track rather than cutting
+ * a word off. Both grow with the font only up to 1.3x: the bar's height is
+ * fixed, and it has to hold two lines.
+ */
+@Composable
+private fun LibraryTitle(appMode: AppMode, activeScript: Script, modifier: Modifier = Modifier) {
+    val grow = fontScaleFraction(1.3f)
+    val subtitleStyle = MaterialTheme.typography.labelMedium.copy(
+        fontSize = (12.dp * grow).toNonScalingSp(),
+        lineHeight = (16.dp * grow).toNonScalingSp(),
+    )
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier) {
+        val full = "${appMode.displayLabel} · ${activeScript.displayName}"
+        val fullFits =
+            measurer.measure(full, subtitleStyle, softWrap = false).size.width <= constraints.maxWidth
+        Column {
+            AutoShrinkText(
+                text = "Library",
+                style = LocalTextStyle.current.copy(
+                    fontSize = (22.dp * grow).toNonScalingSp(),
+                    lineHeight = (26.dp * grow).toNonScalingSp(),
+                ),
+                minFontSize = 12.dp.toNonScalingSp(),
+            )
+            AutoShrinkText(
+                text = if (fullFits) full else appMode.displayLabel,
+                style = subtitleStyle,
+                minFontSize = 9.dp.toNonScalingSp(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * The Options bottom-sheet body, in five headed sections: script and kana,
+ * practice, learning aids, brush (Writing only) and appearance. Changes apply
+ * live via the callbacks — the ViewModel rebuilds the session and re-scopes
+ * the lists — so there is no Apply button.
  */
 @Composable
 private fun ScopeSheetContent(
@@ -1249,11 +1319,12 @@ private fun ScopeSheetContent(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
-            text = "Study scope",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(bottom = 4.dp),
+            text = "Options",
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { heading() },
         )
 
+        ScopeSectionHeading("Script and kana")
         ChoiceRow(
             labels = Script.entries.map { it.displayLabel },
             selectedIndex = Script.entries.indexOf(activeScript),
@@ -1301,6 +1372,7 @@ private fun ScopeSheetContent(
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
+        ScopeSectionHeading("Practice")
         // Top-level track. Reading = recognize the printed forms; Writing =
         // handwriting practice. Switching here flips the whole app in place (the
         // Library stays open) — the same choice offered on the opening screen.
@@ -1322,8 +1394,6 @@ private fun ScopeSheetContent(
 
         // Scoring is a Writing-only concern; hidden in Reading mode.
         if (appMode == AppMode.WRITING) {
-            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-
             // How practice writing is judged (also used by the quiz). This is the
             // one global scoring setting; the quiz setup card shows the same picker.
             // "Off" means no score — and in FREE practice it drops the Submit step,
@@ -1344,30 +1414,24 @@ private fun ScopeSheetContent(
                 onSelect = { onSetScoringMode(SCORING_CHOICES[it].first) },
             )
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-
             // Auto-narration: speak each newly shown character/word aloud the
             // instant it appears (in free practice and the writing quiz), so the
             // learner hears the reading without tapping the speaker. Writing-only
             // — narrating in Reading would give the answer away.
             SettingsSwitchRow(
-                title = "Read aloud automatically",
+                title = "Read aloud when shown",
                 hint = "Speak each new character or word the moment it " +
                     "shows, so you hear it without tapping the speaker.",
                 checked = autoNarrateEnabled,
                 onCheckedChange = onSetAutoNarrate,
             )
-        }
-
-        // The Reading twin of the narration toggle above: Reading must not
-        // speak a glyph when it appears (it would give the answer away), so
-        // it speaks AFTER the answer instead — on the flashcard reveal and
-        // the reading-quiz reveal. Same label, mode-appropriate behavior.
-        if (appMode == AppMode.READING) {
-            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-
+        } else {
+            // The Reading twin of the narration toggle above: Reading must not
+            // speak a glyph when it appears (it would give the answer away), so
+            // it speaks AFTER the answer instead — on the flashcard reveal and
+            // the reading-quiz reveal.
             SettingsSwitchRow(
-                title = "Read aloud automatically",
+                title = "Read aloud after answering",
                 hint = "Speak the character or word after you answer, " +
                     "so you hear the reading you just recalled.",
                 checked = readingAutoSpeakEnabled,
@@ -1377,6 +1441,7 @@ private fun ScopeSheetContent(
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
+        ScopeSectionHeading("Learning aids")
         // Memory hints (mnemonics): a keyword + short story per kana, shown as
         // the "How to remember" chip and the quiz/flashcard Hint buttons.
         // Mode-independent (both tracks use them), so it sits outside the
@@ -1403,107 +1468,109 @@ private fun ScopeSheetContent(
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
-        // Brush ink colour — a purely-visual personalization (the colour your
-        // strokes are drawn in). Moved here from the app bar so it reads as the
-        // labeled setting it is; the swatch on the right opens the HSV picker.
-        // Each appearance keeps its own ink; the row edits the ACTIVE one.
-        val darkAppearanceActive = LocalKanaColors.current.isDark
-        val activeInk = if (darkAppearanceActive) brushInkColorDark else brushInkColor
-        val onPickActiveInk = if (darkAppearanceActive) onSelectBrushColorDark else onSelectBrushColor
-        var showColorPicker by remember { mutableStateOf(false) }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { showColorPicker = true },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Brush ink color",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    text = if (darkAppearanceActive) {
-                        "The color your strokes are drawn in. Dark mode keeps its own ink."
-                    } else {
-                        "The color your strokes are drawn in."
+        // The brush only draws your own strokes, so Reading has no use for it.
+        if (appMode == AppMode.WRITING) {
+            ScopeSectionHeading("Brush")
+            // Brush ink colour — a purely-visual personalization (the colour your
+            // strokes are drawn in). Moved here from the app bar so it reads as the
+            // labeled setting it is; the swatch on the right opens the HSV picker.
+            // Each appearance keeps its own ink; the row edits the ACTIVE one.
+            val darkAppearanceActive = LocalKanaColors.current.isDark
+            val activeInk = if (darkAppearanceActive) brushInkColorDark else brushInkColor
+            val onPickActiveInk = if (darkAppearanceActive) onSelectBrushColorDark else onSelectBrushColor
+            var showColorPicker by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showColorPicker = true },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Brush ink color",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = if (darkAppearanceActive) {
+                            "The color your strokes are drawn in. Dark mode keeps its own ink."
+                        } else {
+                            "The color your strokes are drawn in."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                val ink = Color(activeInk)
+                val outline = MaterialTheme.colorScheme.outline
+                Spacer(Modifier.width(ScopeValueGap))
+                Canvas(modifier = Modifier.size(28.dp)) {
+                    drawCircle(ink)
+                    drawCircle(outline, style = Stroke(1.dp.toPx()))
+                }
+            }
+            if (showColorPicker) {
+                BrushColorPicker(
+                    initial = Color(activeInk),
+                    onPick = {
+                        onPickActiveInk(it.toArgb())
+                        showColorPicker = false
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    onDismiss = { showColorPicker = false },
                 )
             }
-            val ink = Color(activeInk)
-            val outline = MaterialTheme.colorScheme.outline
-            Spacer(Modifier.width(ScopeValueGap))
-            Canvas(modifier = Modifier.size(28.dp)) {
-                drawCircle(ink)
-                drawCircle(outline, style = Stroke(1.dp.toPx()))
-            }
-        }
-        if (showColorPicker) {
-            BrushColorPicker(
-                initial = Color(activeInk),
-                onPick = {
-                    onPickActiveInk(it.toArgb())
-                    showColorPicker = false
-                },
-                onDismiss = { showColorPicker = false },
-            )
-        }
 
-        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-
-        // Brush effect — the artistic stroke style (Brush / Calligraphy /
-        // Fountain pen / Marker), independent of the ink colour above. The row
-        // shows the current effect; tapping opens a preview picker.
-        var showEffectPicker by remember { mutableStateOf(false) }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { showEffectPicker = true },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+            // Brush effect — the artistic stroke style (Brush / Calligraphy /
+            // Fountain pen / Marker), independent of the ink colour above. The row
+            // shows the current effect; tapping opens a preview picker.
+            var showEffectPicker by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showEffectPicker = true },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Brush effect",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = "The style your strokes are drawn with.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(ScopeValueGap))
+                // Capped and right-aligned so a long name ("Fountain pen") wraps at
+                // large font sizes instead of starving the hint text beside it.
                 Text(
-                    text = "Brush effect",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    text = "The style your strokes are drawn with.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = brushEffect.displayLabel,
+                    modifier = Modifier.widthIn(max = 120.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.End,
                 )
             }
-            Spacer(Modifier.width(ScopeValueGap))
-            // Capped and right-aligned so a long name ("Fountain pen") wraps at
-            // large font sizes instead of starving the hint text beside it.
-            Text(
-                text = brushEffect.displayLabel,
-                modifier = Modifier.widthIn(max = 120.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-                textAlign = TextAlign.End,
-            )
-        }
-        if (showEffectPicker) {
-            BrushEffectPicker(
-                selected = brushEffect,
-                inkColor = Color(activeInk),
-                onPick = {
-                    onSelectBrushEffect(it)
-                    showEffectPicker = false
-                },
-                onDismiss = { showEffectPicker = false },
-            )
-        }
+            if (showEffectPicker) {
+                BrushEffectPicker(
+                    selected = brushEffect,
+                    inkColor = Color(activeInk),
+                    onPick = {
+                        onSelectBrushEffect(it)
+                        showEffectPicker = false
+                    },
+                    onDismiss = { showEffectPicker = false },
+                )
+            }
 
-        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+        }
 
         // Appearance — System follows the device's dark-mode setting; Light/Dark
         // force it. App-controlled end to end (forceDarkAllowed stays false):
         // dark mode darkens the whole UI INCLUDING the writing paper, which then
         // uses its own ink (the row above).
-        Text(text = "Appearance", style = MaterialTheme.typography.titleSmall)
+        ScopeSectionHeading("Appearance")
         Text(
             text = "Dark turns the writing paper dark and gives it its own " +
                 "ink color. System follows your device setting.",
@@ -1518,6 +1585,19 @@ private fun ScopeSheetContent(
     }
 }
 
+/** The heading over one group of the Options sheet, styled like the chart's sections. */
+@Composable
+private fun ScopeSectionHeading(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier
+            .padding(top = 4.dp)
+            .semantics { heading() },
+    )
+}
+
 /** The "Score my writing" choices, shown here and on the quiz setup card. */
 private val SCORING_CHOICES = listOf(
     ScoringMode.FORM to "Form",
@@ -1527,9 +1607,10 @@ private val SCORING_CHOICES = listOf(
 )
 
 /**
- * One opt-in: label + hint on the left, a [Switch] on the right. When [info] is
- * given, a small ⓘ next to the label opens a plain-language explainer for
- * first-time learners.
+ * One opt-in: label + hint on the left, a [Switch] on the right; the whole row
+ * toggles. When [info] is given, a small ⓘ next to the label opens a
+ * plain-language explainer for first-time learners. Its tap is its own and
+ * doesn't toggle the row.
  */
 @Composable
 private fun ScopeToggleRow(
@@ -1540,7 +1621,10 @@ private fun ScopeToggleRow(
     info: ConceptInfo? = null,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -1562,7 +1646,8 @@ private fun ScopeToggleRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        // The row handles the tap.
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -1617,16 +1702,43 @@ private fun DrawScope.drawSortGlyph(color: Color) {
     }
 }
 
+/** A hand-drawn question mark in a circle: the reading quiz's icon (same convention). */
+private fun DrawScope.drawQuizGlyph(color: Color) {
+    val s = size.minDimension
+    val stroke = Stroke(width = s * 0.09f, cap = StrokeCap.Round)
+    drawCircle(color, radius = s * 0.45f, style = stroke)
+    val r = s * 0.14f
+    // The hook: from the left, over the top, round to below the centre.
+    drawArc(
+        color = color,
+        startAngle = 180f,
+        sweepAngle = 270f,
+        useCenter = false,
+        topLeft = Offset(center.x - r, s * 0.37f - r),
+        size = Size(r * 2, r * 2),
+        style = stroke,
+    )
+    drawLine(
+        color, Offset(center.x, s * 0.37f + r), Offset(center.x, s * 0.58f),
+        stroke.width, StrokeCap.Round,
+    )
+    drawCircle(color, radius = s * 0.055f, center = Offset(center.x, s * 0.72f))
+}
+
 /** A hand-drawn 2×2-squares glyph for the chart-view toggle (same convention). */
 private fun DrawScope.drawGridViewGlyph(color: Color) {
-    val gap = size.minDimension * 0.16f
-    val cell = (size.minDimension - gap) / 2f
+    // Same margin as the Material icons beside it, which leave 3 of their 24
+    // units empty on every side.
+    val inset = size.minDimension * 0.125f
+    val side = size.minDimension - inset * 2f
+    val gap = side * 0.16f
+    val cell = (side - gap) / 2f
     val radius = CornerRadius(cell * 0.28f, cell * 0.28f)
     for (row in 0..1) {
         for (col in 0..1) {
             drawRoundRect(
                 color = color,
-                topLeft = Offset(col * (cell + gap), row * (cell + gap)),
+                topLeft = Offset(inset + col * (cell + gap), inset + row * (cell + gap)),
                 size = Size(cell, cell),
                 cornerRadius = radius,
             )
@@ -1637,7 +1749,7 @@ private fun DrawScope.drawGridViewGlyph(color: Color) {
 // ---- Chart (grid) view -------------------------------------------------
 
 /** Gutter width reserved for the consonant row label, kept aligned with the header. */
-/** Gap between a Study-scope row's text and its value or swatch on the right. */
+/** Gap between an Options row's text and its value or swatch on the right. */
 private val ScopeValueGap = 16.dp
 
 private val ChartRowLabelWidth = 22.dp
@@ -1685,13 +1797,15 @@ private fun CharacterChart(
                     }
                 }
             }
-            item {
-                Text(
-                    text = "Tap any cell to practice it freely.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
+            if (characters.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Tap any cell to practice it freely.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
             }
         }
     }
@@ -2138,15 +2252,16 @@ private fun NoMatchesMessage(query: String, what: String) {
 
 /** Character-row subtitle: stroke count, plus a compact quality summary once scored. */
 private fun characterSubtitle(strokeCount: Int, summary: CharacterScoreSummary?): String {
-    val base = "$strokeCount strokes"
+    val base = if (strokeCount == 1) "1 stroke" else "$strokeCount strokes"
     val avg = summary.avgScore() ?: return base
     val best = summary.bestScore()
     return if (best != null) "$base · avg $avg · best $best" else "$base · avg $avg"
 }
 
 /**
- * One tappable row: the glyph (or word kana) large on the left, name and
- * detail in the middle; the whole row is tinted by score when scored.
+ * One tappable row: the glyph (or word kana) large on the left, or above the
+ * rest when the word is long; then name and detail. The whole row is tinted by
+ * score when scored.
  */
 @Composable
 private fun LibraryRow(
@@ -2164,54 +2279,75 @@ private fun LibraryRow(
     val cardColors = score?.let {
         CardDefaults.cardColors(containerColor = scoreSpectrumColor(it, LocalKanaColors.current.isDark))
     } ?: CardDefaults.cardColors()
+    val glyphStyle = MaterialTheme.typography.headlineMedium
+    // A long word's kana would squeeze its meaning down to nothing, so it gets
+    // a line of its own. Kana are one em wide, so the width needs no measuring.
+    val rowWidth = LocalConfiguration.current.screenWidthDp.dp - 64.dp
+    val glyphWidth = with(LocalDensity.current) { (glyphStyle.fontSize * glyph.length).toDp() }
+    val stacked = glyphWidth > rowWidth * 0.42f
+    val kana: @Composable () -> Unit = {
+        Text(
+            text = glyph,
+            style = if (glyphWidth > rowWidth) {
+                // The longest words shrink a little rather than wrap one kana.
+                glyphStyle.copy(
+                    fontSize = glyphStyle.fontSize * (rowWidth / glyphWidth * 0.98f).coerceAtLeast(0.7f),
+                )
+            } else {
+                glyphStyle
+            },
+            fontFamily = PrintFontFamily,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+    }
     Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(
-                text = glyph,
-                style = MaterialTheme.typography.headlineMedium,
-                fontFamily = PrintFontFamily,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                // A muted third line for secondary info (e.g. reading-progress
-                // stats under a word's romaji in Reading mode), shown only when
-                // provided so Writing-mode rows keep their two-line shape.
-                if (detail != null) {
+            if (stacked) kana()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (!stacked) kana()
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = detail,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    // A muted third line for secondary info (e.g. reading-progress
+                    // stats under a word's romaji in Reading mode), shown only when
+                    // provided so Writing-mode rows keep their two-line shape.
+                    if (detail != null) {
+                        Text(
+                            text = detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-            }
-            if (showPronunciation) {
-                PronunciationButton(
-                    glyph = glyph,
-                    status = ttsStatus,
-                    onSpeak = onSpeak,
-                )
+                if (showPronunciation) {
+                    PronunciationButton(
+                        glyph = glyph,
+                        status = ttsStatus,
+                        onSpeak = onSpeak,
+                    )
+                }
             }
         }
     }
@@ -2225,6 +2361,23 @@ private fun LibraryRow(
  */
 internal fun hasUnsavedSelection(selected: List<String>, savedMembers: List<String>?): Boolean =
     if (savedMembers == null) selected.isNotEmpty() else selected.toSet() != savedMembers.toSet()
+
+/**
+ * What the set builder's "Select…" menu picks from [values]: everything when
+ * [below] is null, otherwise the items scoring under it, plus the never-scored
+ * ones unless [excludeUnstudied].
+ */
+internal fun smartSelection(
+    values: List<String>,
+    scoreOf: (String) -> Int?,
+    below: Int?,
+    excludeUnstudied: Boolean,
+): List<String> =
+    if (below == null) {
+        values
+    } else {
+        values.filter { value -> scoreOf(value)?.let { it < below } ?: !excludeUnstudied }
+    }
 
 /** One selectable entry (character glyph or word kana) shown during selection. */
 private data class SelectionRow(
@@ -2324,7 +2477,7 @@ private fun SelectionModeContent(
         filteredRows.sortedByScore(selectionSort) { scoreStats[it.value] }
     }
 
-    // "All" opens a smart-select popup: cap the selection to items scoring under
+    // "Select…" opens a smart-select popup: cap the selection to items scoring under
     // a threshold (default 85, hard to reach), optionally excluding items never
     // studied. Transient — reset to defaults each time the popup opens.
     var allMenuOpen by remember { mutableStateOf(false) }
@@ -2429,7 +2582,7 @@ private fun SelectionModeContent(
                         allMenuOpen = true
                     },
                     contentPadding = PaddingValues(horizontal = 8.dp),
-                ) { Text("All") }
+                ) { Text("Select…") }
                 DropdownMenu(
                     expanded = allMenuOpen,
                     onDismissRequest = { allMenuOpen = false },
@@ -2484,28 +2637,30 @@ private fun SelectionModeContent(
                                 },
                             )
                         }
+                        // Search narrows only what's on screen, not this menu.
+                        if (normalizedQuery.isNotEmpty()) {
+                            Text(
+                                text = "Search text is ignored here.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 12.dp),
+                            )
+                        }
+                        val subset = smartSelection(
+                            values = rows.map { it.value },
+                            scoreOf = { scoreStats[it].avgScore() },
+                            below = threshold.takeIf { capEnabled },
+                            excludeUnstudied = excludeUnstudied,
+                        )
                         Button(
                             onClick = {
-                                val subset = if (!capEnabled) {
-                                    rows.map { it.value }
-                                } else {
-                                    rows.mapNotNull { row ->
-                                        val score = scoreStats[row.value].avgScore()
-                                        val keep = when {
-                                            score != null -> score < threshold
-                                            excludeUnstudied -> false
-                                            else -> true
-                                        }
-                                        row.value.takeIf { keep }
-                                    }
-                                }
                                 onSelectAll(subset)
                                 allMenuOpen = false
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 4.dp),
-                        ) { Text("Select") }
+                        ) { Text("Replace selection (${subset.size})") }
                     }
                 }
             }
@@ -2550,7 +2705,7 @@ private fun SelectionModeContent(
 }
 
 /**
- * Score-cap editor for the "All" popup: a numeric box flanked by −/+ steppers,
+ * Score-cap editor for the "Select…" popup: a numeric box flanked by −/+ steppers,
  * followed by [quickPicks] chips (common thresholds) to the right of "+". Steppers
  * step the value; typing works the other way; a chip jumps straight to it. Clamps
  * to 1..99 (a whole number under a perfect 100) and snaps the box back. The stepper
@@ -2851,7 +3006,8 @@ private fun SelectableGridCell(
             .clip(RoundedCornerShape(8.dp))
             .background(container)
             .border(1.5.dp, outline, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
+            // A checkbox to a screen reader, like the list rows.
+            .toggleable(value = selected, role = Role.Checkbox) { onClick() },
     ) {
         Column(
             modifier = Modifier
@@ -3084,7 +3240,8 @@ private fun SelectableChartCell(
             .clip(RoundedCornerShape(8.dp))
             .background(container)
             .border(1.5.dp, outline, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
+            // A checkbox to a screen reader, like the list rows.
+            .toggleable(value = selected, role = Role.Checkbox) { onClick() },
     ) {
         Column(
             modifier = Modifier
@@ -3303,7 +3460,16 @@ private fun SetsTabContent(
                     // One-tap: a Word set of everything whose kana you've already
                     // mastered (85+ in writing AND reading).
                     DropdownMenuItem(
-                        text = { Text("From my strong kana") },
+                        text = {
+                            Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                                Text("From my strong kana")
+                                Text(
+                                    text = "Words whose kana all score 85+ in reading and writing",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
                         onClick = {
                             newExpanded = false
                             onGenerateStrongKanaSet()
@@ -3396,21 +3562,27 @@ private fun <T> SortMenu(
     onSelect: (T) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val glyphColor = LocalContentColor.current
     Box {
         if (label == null) {
             IconButton(onClick = { expanded = true }, modifier = Modifier.size(40.dp)) {
-                val color = LocalContentColor.current
                 Canvas(modifier = Modifier.size(22.dp), contentDescription = contentDescription) {
-                    drawSortGlyph(color)
+                    drawSortGlyph(glyphColor)
                 }
             }
         } else {
-            TextButton(onClick = { expanded = true }) {
-                val color = LocalContentColor.current
-                Canvas(modifier = Modifier.size(18.dp), contentDescription = contentDescription) {
-                    drawSortGlyph(color)
+            // The glyph sits exactly where the icon-only button puts it.
+            TextButton(
+                onClick = { expanded = true },
+                contentPadding = PaddingValues(start = 9.dp, end = 12.dp),
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            ) {
+                Canvas(modifier = Modifier.size(22.dp), contentDescription = contentDescription) {
+                    drawSortGlyph(glyphColor)
                 }
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(9.dp))
                 Text(label)
             }
         }

@@ -42,7 +42,7 @@ class KanaColorsTest {
     @Test
     fun `default ink argb matches the prefs defaults`() {
         assertEquals(0xFF20222E.toInt(), argb(InkBlack))
-        assertEquals(0xFFEFE7DA.toInt(), argb(InkChalk))
+        assertEquals(0xFFE9EAEC.toInt(), argb(InkChalk))
     }
 
     // Compose Color -> packed ARGB Int, mirroring Color.toArgb() without the

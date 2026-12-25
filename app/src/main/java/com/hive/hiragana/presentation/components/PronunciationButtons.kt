@@ -58,7 +58,14 @@ fun PronunciationButton(
         modifier = modifier.size(ButtonSize),
     ) {
         val color = LocalContentColor.current
-        Canvas(modifier = Modifier.size(IconSize)) { drawSpeakerGlyph(color) }
+        Canvas(
+            modifier = Modifier.size(IconSize),
+            contentDescription = if (status == VoiceStatus.READY) {
+                "Play pronunciation"
+            } else {
+                "Set up Japanese voice"
+            },
+        ) { drawSpeakerGlyph(color) }
     }
 }
 

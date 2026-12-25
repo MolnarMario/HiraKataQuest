@@ -56,7 +56,7 @@ import com.hive.hiragana.presentation.theme.UsageMixedContainerDark
  * Purely informative: HiraKataQuest teaches and scores kana only, so this never
  * gates study. It renders nothing when [kanji] is null (callers pass it
  * unconditionally — the [PrintDivergenceBadge]/[MnemonicBadge] discipline). The
- * "never quizzed" reassurance lives on the Study-scope "Kanji reference" toggle,
+ * "never quizzed" reassurance lives on the Options "Kanji reference" toggle,
  * so the dialog itself stays uncluttered — it adds content only for the special
  * cases (a usage tag, homophone alternates).
  *

@@ -130,7 +130,7 @@ progress is kept. Every release and its notes are on the
    strip, or tap **Quiz me** in the Library to write from the romaji alone.
 4. **Try reading.** Switch to Reading and run a quiz in either direction, or
    flip through flashcards.
-5. **Set your scope.** The Study scope sheet in the Library switches between
+5. **Set your scope.** The Options sheet in the Library switches between
    hiragana and katakana, adds voiced, combined or extended kana, and holds
    memory hints, the kanji reference, scoring mode and dark mode.
 
