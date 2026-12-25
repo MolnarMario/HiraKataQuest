@@ -7,7 +7,7 @@ package com.hive.hiragana.domain.model
  * - [LIGHT] — always the warm-paper light theme. THE DEFAULT: dark mode is
  *   opt-in, so existing installs look exactly as before until the learner
  *   picks otherwise.
- * - [DARK] — always the sumi/night-washi dark theme, including the writing
+ * - [DARK] — always the dark theme, including the writing
  *   paper itself (dark sheet, dimmed ghost/grid, chalk default ink).
  *
  * App-controlled (android:forceDarkAllowed stays false — see

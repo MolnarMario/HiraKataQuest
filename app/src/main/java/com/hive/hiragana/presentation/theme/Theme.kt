@@ -10,40 +10,53 @@ import androidx.compose.ui.graphics.Color
 import com.hive.hiragana.domain.model.AppearanceMode
 
 private val LightColors = lightColorScheme(
-    primary = Vermilion,
+    primary = FlagRed,
     onPrimary = PaperWhite,
-    primaryContainer = VermilionContainer,
-    onPrimaryContainer = OnVermilionContainer,
-    secondary = IndigoSecondary,
-    background = WashiBackground,
-    surface = WashiBackground,
+    primaryContainer = FlagRedContainer,
+    onPrimaryContainer = OnFlagRedContainer,
+    secondary = GraySecondary,
+    secondaryContainer = SelectedContainer,
+    onSecondaryContainer = OnSelectedContainer,
+    tertiaryContainer = BadgeContainer,
+    onTertiaryContainer = OnBadgeContainer,
+    background = LightBackground,
+    surface = LightBackground,
+    surfaceVariant = LightSurfaceVariant,
+    onSurfaceVariant = LightOnSurfaceVariant,
+    outline = LightOutline,
+    outlineVariant = LightOutlineVariant,
+    surfaceContainerLowest = PaperWhite,
+    surfaceContainerLow = LightContainerLow,
+    surfaceContainer = LightContainer,
+    surfaceContainerHigh = LightContainerHigh,
+    surfaceContainerHighest = LightContainerHighest,
 )
 
-// The "sumi / night-washi" dark scheme: the vermilion brand at M3 dark tones
-// over warm brown-grey darks (never pure black). The surfaceContainer* roles
-// are set to warm steps too, so sheets/dialogs/menus (which default to the
-// baseline purple-tinted dark neutrals) stay on-palette.
+// Neutral near-blacks with the same red. The surfaceContainer* roles are set too,
+// so sheets, dialogs and menus don't fall back to Material's purple tint.
 private val DarkColors = darkColorScheme(
-    primary = VermilionGlow,
-    onPrimary = OnVermilionGlow,
-    primaryContainer = VermilionContainerDark,
-    onPrimaryContainer = VermilionContainer, // 0xFFFFDAD4 — M3 symmetry with light
-    secondary = IndigoSecondaryDark,
-    onSecondary = OnIndigoSecondaryDark,
-    secondaryContainer = IndigoContainerDark,
-    onSecondaryContainer = OnIndigoContainerDark,
-    background = SumiBackground,
-    surface = SumiBackground,
-    onBackground = SumiOnBackground,
-    onSurface = SumiOnBackground,
-    surfaceVariant = SumiSurfaceVariant,
-    onSurfaceVariant = SumiOnSurfaceVariant,
-    outline = SumiOutline,
-    surfaceContainerLowest = Color(0xFF100D09),
-    surfaceContainerLow = Color(0xFF1D1913),
+    primary = FlagRedBright,
+    onPrimary = OnFlagRedBright,
+    primaryContainer = FlagRedContainerDark,
+    onPrimaryContainer = OnSelectedContainerDark,
+    secondary = GraySecondaryDark,
+    onSecondary = OnGraySecondaryDark,
+    secondaryContainer = SelectedContainerDark,
+    onSecondaryContainer = OnSelectedContainerDark,
+    tertiaryContainer = BadgeContainerDark,
+    onTertiaryContainer = OnBadgeContainerDark,
+    background = DarkBackground,
+    surface = DarkBackground,
+    onBackground = DarkOnBackground,
+    onSurface = DarkOnBackground,
+    surfaceVariant = DarkSurfaceVariant,
+    onSurfaceVariant = DarkOnSurfaceVariant,
+    outline = DarkOutline,
+    surfaceContainerLowest = Color(0xFF0E0D0F),
+    surfaceContainerLow = Color(0xFF1A181A),
     surfaceContainer = NightPaper,
-    surfaceContainerHigh = Color(0xFF2B2620),
-    surfaceContainerHighest = Color(0xFF363028),
+    surfaceContainerHigh = Color(0xFF252325),
+    surfaceContainerHighest = Color(0xFF2A272A),
 )
 
 /**
@@ -58,8 +71,8 @@ fun AppearanceMode.resolvesToDark(): Boolean = when (this) {
 }
 
 /**
- * App-wide Material 3 theme. Light (the default) is the original warm-paper
- * design; dark is a DELIBERATE, app-controlled "sumi / night-washi" scheme
+ * App-wide Material 3 theme. Light (the default) is white and cool gray
+ * with the flag red; dark is a DELIBERATE, app-controlled near-black scheme
  * added 2026-07-26, driven by the persisted [AppearanceMode] setting (via
  * [darkTheme], resolved in MainActivity with [resolvesToDark]) — NOT by
  * isSystemInDarkTheme() alone, and NOT by platform force-dark:
