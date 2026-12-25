@@ -7,7 +7,10 @@ import kotlin.math.roundToInt
  * One planned practice grid: [cols] × [rows] whole copies of the glyph row,
  * each cell [side] px square. Always a complete grid — no ragged last row.
  */
-data class SheetGrid(val cols: Int, val rows: Int, val side: Float) {
+data class SheetGrid(
+    val cols: Int, val rows: Int, val side: Float,
+    val cellsPerLine: Int = Int.MAX_VALUE, val lines: Int = 1,
+) {
     val copies: Int get() = cols * rows
 }
 
@@ -50,6 +53,34 @@ fun planSheetGrid(
 ): SheetGrid {
     val k = cellCount.coerceAtLeast(1)
     // Cell side when `cols` whole copies share the width / `rows` share the height.
+    if (k >= 7) {
+        // Try every line break. Repeat whole wrapped copies vertically only
+        // while the requested number of rows leaves enough room to write.
+        fun wrapped(copies: Int): SheetGrid {
+            val height = (availHeight - slotGap * (copies - 1)) / copies
+            return (1..k).map { across ->
+                val lines = (k + across - 1) / across
+                val side = minOf(
+                    (availWidth - cellGap * (across - 1)) / across,
+                    (height - cellGap * (lines - 1)) / lines,
+                )
+                SheetGrid(1, copies, side.coerceAtLeast(1f), across, lines)
+            }.maxBy { it.side }
+        }
+        var grid = wrapped(1)
+        val copies = when (layout) {
+            PracticeLayout.SINGLE -> 1
+            PracticeLayout.LARGE -> 2
+            PracticeLayout.MEDIUM -> 3
+            PracticeLayout.SMALL -> 4
+        }
+        for (count in 2..copies) {
+            val next = wrapped(count)
+            if (next.side < cellFloor) break
+            grid = next
+        }
+        return grid
+    }
     fun widthFit(cols: Int): Float =
         ((availWidth - slotGap * (cols - 1)) / cols - cellGap * (k - 1)) / k
     fun heightFit(rows: Int): Float = (availHeight - slotGap * (rows - 1)) / rows

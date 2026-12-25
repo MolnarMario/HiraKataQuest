@@ -199,6 +199,7 @@ fun ReadingFlashcardScreen(
     // Deck characters for a kana string's reading units — feeds the
     // "print differs" badge on the reveal (it needs strokes to render the
     // handwritten form next to the printed front).
+    modifier: Modifier = Modifier,
     unitCharactersFor: (String) -> List<HiraganaCharacter> = { emptyList() },
     // Whether to also test the word's meaning after the reading (words only).
     testMeaning: Boolean = false,
@@ -212,7 +213,6 @@ fun ReadingFlashcardScreen(
     mnemonicChoices: Map<String, String> = emptyMap(),
     onChooseMnemonic: (String, String?) -> Unit = { _, _ -> },
     customMnemonics: CustomMnemonicStore = CustomMnemonicStore(),
-    modifier: Modifier = Modifier,
 ) {
     val card = state.current ?: return
     // Special marks (ー, small tsu, small vowels) are answered by their role
@@ -243,17 +243,17 @@ fun ReadingFlashcardScreen(
 
     // Option sets (correct + up to 3 deck distractors, fixed per card): reading
     // draws from the readings, meaning from the other meanings (distinct seed).
-    val readingOptions = remember(state.index, state.cards) {
+    val readingOptions = remember(state.index, state.options) {
         // Correct answer + pool both use each card's readable reading (a role
         // label for marks, romaji otherwise) so no placeholder like "xtsu" shows.
         readingChoiceOptions(
             readingAnswer,
-            state.cards.map { SpecialKana.readingLabel(it.glyph) ?: it.romaji },
+            state.options.readings,
             state.index,
         )
     }
-    val meaningOptions = remember(state.index, state.cards) {
-        readingChoiceOptions(card.meaning.orEmpty(), state.cards.mapNotNull { it.meaning }, state.index + 7)
+    val meaningOptions = remember(state.index, state.options) {
+        readingChoiceOptions(card.meaning.orEmpty(), state.options.meanings, state.index + 7)
     }
 
     // The card's reading units, resolved once per card (the reveal badges and

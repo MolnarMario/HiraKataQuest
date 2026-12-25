@@ -1,5 +1,15 @@
 # Architecture
 
+## Current flow
+
+Home is usable while the character and word repositories load concurrently. A track choice made during loading opens the Library when the assets are ready. Seeding runs independently and never navigates. `PracticeUiState.deck` shares immutable lookup maps and lazily prepared grading references across state copies. `QuizRules.kt` holds the quiz model, per-run reset and answer pools. A short set with no distinct alternatives draws distractors from the same script and item type. Retakes keep the source pool.
+
+`WritingGrader.kt` scores a snapshot on a worker and produces feedback and the rows for one submission. `PracticeViewModel` saves the batch, tracks pending recognition by run, key and submission ID, and retains failed operations for retry. The live card also checks the latest submission. After two seconds geometry is final. Retakes wait for outstanding results, and elapsed time uses one injected monotonic clock. The user can leave a quiz while saves finish.
+
+`SetEditor.kt` renders member selection. The Library saves the draft, set ID and name through Activity recreation. The dialog closes on successful persistence. `QuizSummary.kt` uses keyed lazy rows. See [persistence](DATA.md#5-room-persistence) and [drawing](DRAWING.md) for transaction boundaries and cell ownership.
+
+## Historical implementation notes
+
 Deep-dive into how HiraKataQuest is put together. For the project overview see
 [README.md](../README.md), for working conventions see [CLAUDE.md](../CLAUDE.md), for the
 drawing pipeline internals see [docs/DRAWING.md](DRAWING.md), for asset/Room details see

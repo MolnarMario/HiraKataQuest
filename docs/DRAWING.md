@@ -245,62 +245,13 @@ Properties:
 | `brushBaseWidthPx` | plain `var Float = 48f` (deliberately **not** snapshot state) | public | Full brush width in px at neutral pressure/speed, baked into every path built from then on. `TracingCanvas` assigns it from `20.dp.toPx()` × `brushScale(cellSide, referenceSide)` (cell-proportional; see §Draw pass) on **every draw pass**, before input can arrive — a cheap plain-field write that must not invalidate the draw |
 | `currentSession` | `mutableStateOf(DrawingSession())` | public get, private set | Raw point data handed to the ViewModel on grade |
 | `completedPaths` | `mutableStateListOf<Path>()` | public | Finished brush ribbons for the draw pass |
-| `activePath` | `mutableStateOf<Path?>(null)` | public get, private set | Brush ribbon of the in-progress stroke |
-| `activeStroke` | plain `var UserStroke?` | private | Raw points of the in-progress stroke (not snapshot state — only its derived `activePath` needs to be observable) |
-| `hasInk` | derived getter | public | `completedPaths.isNotEmpty() \|\| activePath != null`; enables the Clear/grade buttons in `PracticeActionBar` |
-| `lastCell` | plain `var CellRect? = null` (not snapshot state) | public | The single guide cell (px) when the canvas shows one character in a 1×1 layout — the reference frame for **FIT** scoring. Null for word sheets and multi-copy layouts (where "fit to the cell" is ill-defined). `TracingCanvas` refreshes it every draw pass, like `brushBaseWidthPx` |
-| `kanaCellRects` | plain `var List<CellRect> = emptyList()` (not snapshot state) | public | The per-kana guide cells (px, in glyph order) for the current **single-copy** sheet — one cell per `KanaUnits` unit — so a whole word can be scored cell-by-cell. Empty for multi-copy 2×2/3×3 layouts (repeated rows can't attribute ink to one kana); for a lone character it holds the one cell (same rect as `lastCell`). Refreshed every draw pass |
+| `activePath` | Cached preview | Read only | Rebuilt on demand after input |
+| `activeStroke` | Snapshot reference | Private | Raw samples retained until commit or cancellation |
+| `hasInk` | Derived state | Read only | Depends on stroke presence |
 
-(The old `activeWidthScale` property and `CompletedStroke` wrapper are gone
-— width is per-point ribbon geometry now, not a stroke-level multiplier.
-`lastCell`/`kanaCellRects` are the guide-cell rects the scorer consumes; they
-carry no ink and, like `brushBaseWidthPx`, are deliberately plain fields so
-publishing them from the draw pass never re-invalidates the draw. `CellRect`
-lives in `domain/scoring/GeometryScorer.kt`.)
+### Drawing and frame updates
 
-### State machine
-
-Two states: **Idle** (`activeStroke == null`) and **Drawing**
-(`activeStroke != null`).
-
-| State | Call | Effect | Next state |
-|---|---|---|---|
-| Idle | `startStroke(p)` | New `UserStroke([p])`; build `activePath` (`buildBrushPath`, `taperTail = false`) | Drawing |
-| Idle | `extendStroke(pts)` | No-op (`activeStroke ?: return`) | Idle |
-| Idle | `finishStroke()` | No-op (`activeStroke ?: return`) | Idle |
-| Idle | `cancelStroke()` | Nulls already-null refs (harmless) | Idle |
-| Drawing | `startStroke(p)` | **Defensive commit**: `activeStroke?.let(::commitStroke)` first, then start the new stroke as above | Drawing |
-| Drawing | `extendStroke(pts)` | Append `pts` to `activeStroke.points`; rebuild `activePath` from scratch (empty `pts` is a no-op) | Drawing |
-| Drawing | `finishStroke()` | `commitStroke(stroke)` — see below | Idle |
-| Drawing | `cancelStroke()` | Drop `activeStroke` and `activePath`; the raw points are **discarded**, never added to the session | Idle |
-| any | `clear()` | Null active refs, `completedPaths.clear()`, `currentSession = DrawingSession()` (fresh instance) | Idle |
-
-The live stroke is always built with `taperTail = false` — its "tail" is the
-moving pen tip and must stay at full width while drawing continues; the
-brush-flick exit taper appears only when the stroke commits.
-
-`commitStroke(stroke)` (private) does three things: appends the raw
-`UserStroke` to `currentSession.strokes`, appends the final ribbon —
-`buildBrushPath(stroke.points, brushBaseWidthPx, taperTail = true)` — to
-`completedPaths`, and nulls `activeStroke`/`activePath`.
-
-The **defensive commit in `startStroke`** guards against a missed
-UP/CANCEL: if a stroke was somehow left open when a new `ACTION_DOWN` arrives,
-its points are committed rather than silently lost, and the state machine
-cannot leak an orphaned stroke.
-
-### Why reassigning `activePath` triggers redraw
-
-`Path` is a mutable object, and Compose snapshot state only observes
-*assignment*, not internal mutation. So `extendStroke` never mutates the
-existing path — it rebuilds a **fresh `Path`** from all points via
-`StrokeRenderer.buildBrushPath` and reassigns `activePath`. The comment in
-the source is explicit: *"Reassigning a fresh Path is what triggers the
-redraw."* The `Canvas` lambda in `TracingCanvas` reads `activePath` and
-iterates `completedPaths`, so every reassignment or
-list mutation invalidates the draw pass. (Cost note: this is an O(n) rebuild
-per MOVE event over the stroke's full point list — acceptable at hiragana
-stroke lengths, see section 8.)
+`startStroke` and `extendStroke` append the full pressure and time series and invalidate the ink layer. Reading `activePath` builds at most one preview per revision. Commit reuses the preview if it matches all samples. Cancellation drops it. Undo removes the matching ribbon and raw stroke. Static grid and ghost drawing have a separate display list. A layout change remaps samples by cell index, then rebuilds the ribbons at the new size.
 
 ### Hand-off to grading
 
@@ -439,27 +390,9 @@ Both are plain-field writes (not snapshot state) for the same reason as
 `brushBaseWidthPx` — publishing them each pass must not re-invalidate the
 draw.
 
-### Stroke→cell attribution (`domain/scoring/StrokeAttribution.kt`)
+### Stroke ownership
 
-The canvas captures **all** ink in one flat stroke list regardless of cell.
-To score each kana of a word independently, the ViewModel splits that flat
-list against `kanaCellRects` with `StrokeAttribution.groupByCell(strokes,
-cells)` — a pure, Android-free, unit-tested function (in the same spirit as
-`GeometryScorer`/`SrsScheduler`):
-
-- each stroke is attributed to the cell whose **center** is nearest the
-  stroke's centroid;
-- it is **nearest-center, not strict point-in-rect** — a stroke that lands in
-  the small gap between two cells still counts toward the closer kana rather
-  than being dropped;
-- it returns one stroke group per cell, in cell order (same size/order as
-  `cells`); empty strokes are ignored, and an empty `cells` yields an empty
-  result.
-
-The ViewModel then runs `GeometryScorer` on each group against its cell to
-score every kana of the word.
-
-## 6. Practice grid and ghost glyph (`CanvasRenderers.kt`)
+The nearest rectangle to the first point owns a stroke for clipping, relayout and grading. A tie uses the lower cell index. A stroke that overshoots still affects fit in its starting cell. It cannot fill the next cell. For word scoring, an outside-only stroke with no sample on the paper cannot complete a cell. Words of seven or more units wrap in reading order within each copy.
 
 ### `drawPracticeGrid(cell, borderColor, guideColor)`
 
@@ -603,9 +536,7 @@ Honest list; several are also flagged in the project-wide warts section of
   drawing is possible until *all* pointers lift and a new `ACTION_DOWN`
   arrives; and the `ACTION_POINTER_UP` path commits without appending the
   final sample (unlike `ACTION_UP` — a minor, cosmetic asymmetry).
-- **O(n) path rebuild per MOVE.** `extendStroke` re-smooths the entire point
-  list into a fresh `Path` on every event. Fine for hiragana-length strokes;
-  would need incremental path building for long free-drawing strokes.
+- Active ribbons rebuild on demand once per new batch of samples seen at draw time.
 - **Ghost/diagram shape mismatch is possible.** The ghost glyph is the system
   font's rendering; the stroke-order diagram is hand-authored SVG data. The
   two are not guaranteed to overlap pixel-perfectly.
@@ -613,10 +544,4 @@ Honest list; several are also flagged in the project-wide warts section of
   into Room; the actual ink (points, paths, pressure) is discarded on clear.
 - **`pointerInteropFilter` is experimental** (`@ExperimentalComposeUiApi`),
   accepted as the cost of raw-MotionEvent fidelity.
-- **No tests cover the drawing subsystem.** The project's 45 unit tests
-  (added in Phase 3) are all `domain/learning` (SRS scheduler, lesson
-  generator, vocabulary unlocking) — none exercise `StrokeCapture`,
-  `CanvasState`, `StrokeRenderer`, or the animation engine. The
-  brush-ribbon geometry (`buildBrushPath` is pure input→`Path` math) and
-  the `StrokeCapture` state machine remain the most test-worthy candidates
-  here.
+- JVM and Android tests cover layout, cell ownership, input locking and preview reuse.

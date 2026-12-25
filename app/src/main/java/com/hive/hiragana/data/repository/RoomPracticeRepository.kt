@@ -23,8 +23,8 @@ class RoomPracticeRepository(
     private val dao: PracticeAttemptDao,
 ) : PracticeRepository {
 
-    override suspend fun recordAttempt(attempt: PracticeAttempt): Long =
-        dao.insert(attempt.toEntity())
+    override suspend fun recordAttempts(attempts: List<PracticeAttempt>): List<Long> =
+        dao.record(attempts.map { it.toEntity() })
 
     override suspend fun updateHeadline(id: Long, headline: Int) {
         dao.updateHeadline(id, headline.toFloat())

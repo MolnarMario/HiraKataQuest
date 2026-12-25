@@ -8,17 +8,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalView
 
 /** A light confirming tap: writing was submitted, or an answer was right. */
-internal fun View.confirmHaptic() = haptic(HapticFeedbackConstants.CONFIRM)
+internal fun View.confirmHaptic() = haptic(correct = true)
 
 /** The "that wasn't it" buzz for a wrong answer. */
-internal fun View.rejectHaptic() = haptic(HapticFeedbackConstants.REJECT)
+internal fun View.rejectHaptic() = haptic(correct = false)
 
 /** Follows the phone's own touch-feedback setting and needs no permission. */
-private fun View.haptic(constant: Int) {
+private fun View.haptic(correct: Boolean) {
     // CONFIRM and REJECT arrived in API 30.
     performHapticFeedback(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            constant
+            if (correct) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT
         } else {
             HapticFeedbackConstants.VIRTUAL_KEY
         },

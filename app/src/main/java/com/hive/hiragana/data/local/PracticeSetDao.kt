@@ -1,17 +1,20 @@
 package com.hive.hiragana.data.local
 
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import androidx.room.OnConflictStrategy
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
-/**
- * Data access for the practice-set tables (Room v4). Only used through
- * RoomPracticeSetRepository, which maps entities to domain models. Writes are
- * suspend; the set list is observed as a [Flow] so the ViewModel's Study Scope
- * sheet and the Quiz-me source picker stay live as sets are created/edited.
- */
+/** Independent of the set foreign keys so deleting a set keeps its marker. */
+@Entity(tableName = "seeded_sets")
+data class SeedMarker(@PrimaryKey val seedId: String)
+
+data class StarterSet(val seedId: String, val set: PracticeSetEntity, val members: List<String>)
+
 @Dao
 interface PracticeSetDao {
 
@@ -42,18 +45,32 @@ interface PracticeSetDao {
         return id
     }
 
-    @Query("UPDATE practice_sets SET updatedAt = :updatedAt WHERE id = :setId")
-    suspend fun touchSet(setId: Long, updatedAt: Long)
-
-    /**
-     * Replace a set's members wholesale (used when editing membership), and
-     * bump the header's `updatedAt` so the edit counts as recent activity.
-     */
     @Transaction
-    suspend fun replaceItems(setId: Long, values: List<String>, updatedAt: Long) {
+    suspend fun edit(setId: Long, name: String, values: List<String>, updatedAt: Long) {
+        renameSet(setId, name, updatedAt)
         deleteItems(setId)
         insertItems(values.toItemEntities(setId))
-        touchSet(setId, updatedAt)
+    }
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun mark(marker: SeedMarker): Long
+
+    @Transaction
+    @Query("SELECT * FROM practice_sets WHERE script = :script AND type = :type AND name = :name")
+    suspend fun candidates(script: String, type: String, name: String): List<PracticeSetWithItems>
+
+    // A prior release may have crashed after inserting only some defaults.
+    // Adopt an exact legacy match. Never treat another script or a custom
+    // set with the same name as that default. Markers outlive user deletions.
+    @Transaction
+    suspend fun seed(defaults: List<StarterSet>) {
+        defaults.forEach { (seedId, set, members) ->
+            if (mark(SeedMarker(seedId)) == -1L) return@forEach
+            val existing = candidates(set.script, set.type, set.name)
+            if (existing.none { row -> row.items.sortedBy { it.position }.map { it.value } == members }) {
+                createSet(set, members)
+            }
+        }
     }
 }
 

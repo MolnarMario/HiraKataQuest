@@ -1,3 +1,8 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.util.Base64
 import java.util.Properties
 
 plugins {
@@ -18,6 +23,48 @@ val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) }
 }
 
+// Build a fast catalog from the canonical character files. The original
+// assets stay available for the resilient per-file fallback and parity test.
+val catalogDirectory = layout.buildDirectory.dir("generated/kanaCatalog")
+val generateKanaCatalog by tasks.registering {
+    val assets = layout.projectDirectory.dir("src/main/assets")
+    inputs.files(assets.asFileTree.matching { include("hiragana/*.json", "katakana/*.json") })
+    outputs.dir(catalogDirectory)
+    doLast {
+        val output = catalogDirectory.get().asFile.apply { mkdirs() }
+        for (script in listOf("hiragana", "katakana")) {
+            val catalog = output.resolve("$script-catalog.json")
+            val dir = assets.dir(script).asFile
+            val parser = JsonSlurper()
+            try {
+                val index = parser.parse(dir.resolve("index.json"), "UTF-8") as Map<*, *>
+                val entries = (index["characters"] as List<*>).map { id ->
+                    val entry = parser.parse(dir.resolve("$id.json"), "UTF-8") as Map<*, *>
+                    val timing = (entry["strokeAnimations"] as List<*>).mapIndexed { i, stroke ->
+                        stroke as Map<*, *>
+                        require(stroke["order"] == i + 1)
+                        val bytes = ByteArrayOutputStream()
+                        DataOutputStream(bytes).use { stream ->
+                            for (point in stroke["points"] as List<*>) {
+                                point as Map<*, *>
+                                stream.writeFloat((point["x"] as Number).toFloat())
+                                stream.writeFloat((point["y"] as Number).toFloat())
+                                stream.writeLong((point["time"] as Number).toLong())
+                            }
+                        }
+                        Base64.getEncoder().encodeToString(bytes.toByteArray())
+                    }
+                    entry.filterKeys { it != "strokeAnimations" } + mapOf("id" to id, "frames" to timing)
+                }
+                catalog.writeText(JsonOutput.toJson(entries))
+            } catch (e: Exception) {
+                catalog.delete()
+                logger.warn("Using individual $script files because catalog generation failed", e)
+            }
+        }
+    }
+}
+
 android {
     namespace = "com.hive.hiragana"
     compileSdk = 34
@@ -25,10 +72,15 @@ android {
     defaultConfig {
         applicationId = "com.hive.hiragana"
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 34
         versionCode = 19
         versionName = "0.4.0"
     }
+
+    sourceSets["main"].assets.srcDir(catalogDirectory)
+    tasks.named("preBuild").configure { dependsOn(generateKanaCatalog) }
+    sourceSets["androidTest"].assets.srcDir("schemas")
 
     signingConfigs {
         if (keystorePropsFile.exists()) {
@@ -42,6 +94,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Keep emulator smoke tests isolated from an installed practice database.
+            if (providers.gradleProperty("isolatedSmoke").isPresent) applicationIdSuffix = ".smoke"
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
@@ -101,6 +157,13 @@ dependencies {
     // On-device handwriting recognition (Japanese). Downloads its model at
     // runtime; the scoring feature degrades to geometry-only if unavailable.
     implementation(libs.mlkit.digital.ink)
+
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.room.testing)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.test)
+    debugImplementation(libs.androidx.compose.test.manifest)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

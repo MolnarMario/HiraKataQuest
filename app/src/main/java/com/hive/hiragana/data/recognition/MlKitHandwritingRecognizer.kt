@@ -1,5 +1,12 @@
 package com.hive.hiragana.data.recognition
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import android.util.Log
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.model.DownloadConditions
@@ -49,8 +56,10 @@ class MlKitHandwritingRecognizer : HandwritingRecognizer {
         }.getOrNull()
     }
 
-    private val downloadMutex = Mutex()
-    @Volatile private var modelReady = false
+    private val availability = ModelAvailability(
+        CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        android.os.SystemClock::elapsedRealtime,
+    )
 
     override suspend fun recognize(
         strokes: List<List<RecognizerStrokePoint>>,
@@ -84,28 +93,14 @@ class MlKitHandwritingRecognizer : HandwritingRecognizer {
     }
 
     /**
-     * Ensures the Japanese model is downloaded. Returns true when ready.
-     * The first caller triggers the download and returns false (so this
-     * attempt scores geometry-only); subsequent attempts succeed once the
-     * model is cached. Serialized so concurrent grades trigger one download.
+     * Concurrent grades share the model check and download. A grade that
+     * times out keeps its geometry score while the download continues.
      */
     private suspend fun ensureModel(): Boolean {
-        if (modelReady) return true
         val model = model ?: return false
-        return downloadMutex.withLock {
-            if (modelReady) return@withLock true
-            runCatching {
-                if (modelManager.isModelDownloaded(model).await()) {
-                    modelReady = true
-                    return@withLock true
-                }
+        return availability.ensure {
+            if (!modelManager.isModelDownloaded(model).await()) {
                 modelManager.download(model, DownloadConditions.Builder().build()).await()
-                modelReady = true
-                true
-            }.getOrElse {
-                if (it is CancellationException) throw it
-                Log.w(TAG, "Model download/check failed; scoring geometry-only for now", it)
-                false
             }
         }
     }
@@ -133,4 +128,36 @@ private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { cont 
     addOnSuccessListener { cont.resume(it) }
     addOnFailureListener { cont.resumeWithException(it) }
     addOnCanceledListener { cont.cancel() }
+}
+
+/** The app owns the download. Timing out one answer only cancels its wait. */
+internal class ModelAvailability(
+    private val scope: CoroutineScope,
+    private val elapsed: () -> Long,
+) {
+    private val lock = Mutex()
+    private var request: Deferred<Boolean>? = null
+    @Volatile private var retryAt = 0L
+
+    suspend fun ensure(load: suspend () -> Unit): Boolean {
+        val shared = lock.withLock {
+            val previous = request
+            if (previous != null && !previous.isCompleted) return@withLock previous
+            if (elapsed() < retryAt) return false
+            if (previous != null && retryAt == 0L && !previous.isCancelled) return@withLock previous
+            scope.async {
+                try {
+                    load()
+                    retryAt = 0L
+                    true
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    retryAt = elapsed() + 30_000L
+                    Log.w(TAG, "Model unavailable, backing off for 30 seconds", e)
+                    false
+                }
+            }.also { request = it }
+        }
+        return shared.await()
+    }
 }

@@ -1,5 +1,6 @@
 package com.hive.hiragana.data.local
 
+import androidx.room.Transaction
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Insert
@@ -32,6 +33,16 @@ interface ReadingProgressDao {
     fun observeAll(): Flow<List<ReadingProgressEntity>>
 
     /** Ensures a zeroed row exists (no-op if already present) before incrementing. */
+    @Transaction
+    suspend fun record(key: String, typed: Boolean, correct: Boolean) {
+        ensure(ReadingProgressEntity(key))
+        increment(
+            key,
+            if (!typed) 1 else 0, if (!typed && correct) 1 else 0,
+            if (typed) 1 else 0, if (typed && correct) 1 else 0,
+        )
+    }
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun ensure(row: ReadingProgressEntity)
 
