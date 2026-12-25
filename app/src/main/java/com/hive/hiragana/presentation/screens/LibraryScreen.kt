@@ -1876,6 +1876,9 @@ private fun ChartCell(
             Text(
                 text = character.romaji,
                 fontSize = 11.dp.toNonScalingSp(),
+                // The inherited line height grows with the system font and pushed
+                // the romaji out of the fixed-size cell.
+                lineHeight = 14.dp.toNonScalingSp(),
                 maxLines = 1,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -3097,6 +3100,9 @@ private fun SelectableChartCell(
             Text(
                 text = character.romaji,
                 fontSize = 11.dp.toNonScalingSp(),
+                // The inherited line height grows with the system font and pushed
+                // the romaji out of the fixed-size cell.
+                lineHeight = 14.dp.toNonScalingSp(),
                 maxLines = 1,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

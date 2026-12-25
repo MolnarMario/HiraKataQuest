@@ -8,6 +8,19 @@ val VermilionContainer = Color(0xFFFFDAD4)
 val OnVermilionContainer = Color(0xFF410001)
 val IndigoSecondary = Color(0xFF5B5F97)
 val WashiBackground = Color(0xFFFBF8F4)
+// Warm neutrals for everything that sits on the washi. Without them Material's
+// lavender defaults show through on cards, sheets, menus and selected buttons.
+// Vermilion measures only 4.36:1 on WashiSurfaceVariant: no small red text on it.
+val WashiSurfaceVariant = Color(0xFFEFE6DA)
+val WashiOnSurfaceVariant = Color(0xFF51463B)
+val WashiOutline = Color(0xFF857567)
+val WashiOutlineVariant = Color(0xFFD9CDBD)
+val WashiContainerLow = Color(0xFFF9F4EC)
+val WashiContainer = Color(0xFFF7F1E8)
+val WashiContainerHigh = Color(0xFFF5EFE6)
+val WashiContainerHighest = Color(0xFFF3ECE1)
+val IndigoContainer = Color(0xFFE1E2F3)
+val OnIndigoContainer = Color(0xFF1F2255)
 
 // Canvas ("paper")
 val PaperWhite = Color(0xFFFFFFFF)
@@ -60,9 +73,9 @@ val GradeAgainContent = Color(0xFF5C0A0A)
 // the vermilion primary, which read like a mistake); a miss is a SOFT AMBER in
 // low-stakes practice (the graded quiz keeps error-red). Each has a dark twin
 // so the light-on-dark card grounds stay legible.
-val FeedbackGreen = Color(0xFF2E7D32)
+val FeedbackGreen = Color(0xFF256B29)
 val FeedbackGreenDark = Color(0xFF7FD48A)
-val FeedbackAmber = Color(0xFFB26A00)
+val FeedbackAmber = Color(0xFF8A5200)
 val FeedbackAmberDark = Color(0xFFF0B357)
 
 // The "How to remember" reveal chip: a calm teal (help/info), replacing the

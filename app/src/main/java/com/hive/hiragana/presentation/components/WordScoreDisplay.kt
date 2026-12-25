@@ -149,7 +149,7 @@ fun WordCoachingList(
 
 /** Joins a kana's coaching tags into one line that reads on after "い: ". */
 internal fun coachingLine(tags: List<String>): String =
-    tags.joinToString(" · ").replaceFirstChar { it.lowercase() }
+    tags.joinToString(" · ") { tag -> tag.replaceFirstChar { it.lowercase() } }
 
 /** The average line, saying so when some kana had no score to average. */
 internal fun wordAverageNote(scoredCount: Int, totalCount: Int): String? =

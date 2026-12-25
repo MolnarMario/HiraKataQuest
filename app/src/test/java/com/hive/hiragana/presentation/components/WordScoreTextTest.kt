@@ -11,7 +11,7 @@ class WordScoreTextTest {
     fun `coaching reads on after the kana`() {
         assertEquals(
             "use 2 strokes (you drew 1) · fill more of the box",
-            coachingLine(listOf("Use 2 strokes (you drew 1)", "fill more of the box")),
+            coachingLine(listOf("Use 2 strokes (you drew 1)", "Fill more of the box")),
         )
     }
 

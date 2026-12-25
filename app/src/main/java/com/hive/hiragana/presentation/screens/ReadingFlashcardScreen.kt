@@ -443,10 +443,12 @@ fun ReadingFlashcardScreen(
                                 verticalArrangement = Arrangement.spacedBy(gap, Alignment.Bottom),
                             ) {
                                 if (state.revealed) {
-                                Text(
+                                AutoShrinkText(
                                     // The streak encouragement is the headline; a
                                     // gentle amber streak-broken line stands in for
-                                    // "Not quite" (practice is low-stakes).
+                                    // "Not quite" (practice is low-stakes). One
+                                    // line: a second pushed the badges out of the
+                                    // reserve (360dp, font 1.3).
                                     text = state.streakMessage ?: if (allOk) "Correct!" else "Not quite",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = if (allOk) {

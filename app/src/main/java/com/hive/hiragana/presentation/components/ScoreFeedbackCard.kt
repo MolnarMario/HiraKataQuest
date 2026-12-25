@@ -93,10 +93,13 @@ fun ScoreFeedbackCard(
                     color = band.content,
                 )
                 if (score.tags.isNotEmpty()) {
-                    Text(
+                    // The strip this card sits in has a fixed height; two long
+                    // tags lost their last line at 360dp with a 1.3 font.
+                    AutoShrinkText(
                         text = score.tags.joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = band.content,
+                        maxLines = 3,
                     )
                 }
             }
@@ -208,7 +211,7 @@ internal fun qualityBand(score: Int, dark: Boolean): QualityBand = if (dark) {
 } else {
     when {
         score >= 90 -> QualityBand("Excellent", Color(0xFFCDECC9), Color(0xFF1B5E20))
-        score >= 75 -> QualityBand("Great", Color(0xFFDCEFD6), Color(0xFF2E7D32))
+        score >= 75 -> QualityBand("Great", Color(0xFFDCEFD6), Color(0xFF256B29))
         score >= 60 -> QualityBand("Good", Color(0xFFFDF1C7), Color(0xFF7A5B00))
         score >= 40 -> QualityBand("Keep practicing", Color(0xFFFBE0C6), Color(0xFF8A4B12))
         else -> QualityBand("Try again", Color(0xFFF6D2CE), Color(0xFF9B2C22))

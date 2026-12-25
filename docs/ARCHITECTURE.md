@@ -495,8 +495,9 @@ MainActivity.setContent
                │  │                 completed strokes → active stroke
                │  │     input: pointerInteropFilter → StrokeCapture
                │  └─ score overlay (advisory, floats over the sheet):
-               │        whole word → WordScoreChips (TopCenter) + WordAverageCard
-               │                     (BottomCenter), keyed on lastWordScores
+               │        whole word → WordScoreChips (header strip) + WordCoachingList
+               │                     (below the squares) + WordAverageCard (footer),
+               │                     keyed on lastWordScores
                │        single glyph → ScoreFeedbackCard (TopCenter), keyed on lastScore
                └─ action bar               weight(0.10f)   ── bottom 10%
                   └─ FreePracticeActionBar (the only bar since 2026-07-05; two-step,
@@ -694,7 +695,8 @@ engine:
     ViewModel's `pendingCells`). It scores each `KanaUnits` unit geometry-only, persists
     one `practice_history` row per kana **plus** a word-level average row, and sets the
     transient `PracticeUiState.lastWordScores: List<WordUnitScore>?` / `lastWordAverage:
-    Int?` that drive `WordScoreChips` (above the canvas) + `WordAverageCard` (below). Both
+    Int?` that drive `WordScoreChips` (above the squares), `WordCoachingList` (below them) +
+    `WordAverageCard` (footer). Both
     are reset wherever `lastScore` is, and are mutually exclusive with the single-glyph
     `lastScore`/`lastScoredCharacter`.
   - **Grading Off ⇒ no recording.** When `scoringMode == ScoringMode.OFF`, both

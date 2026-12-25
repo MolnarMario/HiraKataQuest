@@ -1180,8 +1180,9 @@ private fun ReadingRevealContent(
 
     // The streak encouragement IS the headline (a green tier line when correct,
     // a gentle red streak-broken line when wrong), falling back to the plain
-    // verdict when there is no streak message.
-    Text(
+    // verdict when there is no streak message. One line: a second would push the
+    // badges out of the reveal reserve.
+    AutoShrinkText(
         text = streakMessage ?: if (allOk) "Correct!" else "Not quite",
         style = MaterialTheme.typography.titleMedium,
         color = if (allOk) correctColor(LocalKanaColors.current.isDark) else MaterialTheme.colorScheme.error,
@@ -1820,6 +1821,7 @@ private fun QuizSummary(
                         else -> "Wrote $answered of ${quiz.items.size}"
                     },
                     style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
                 )
                 if (quiz.timerEnabled && quiz.elapsedMillis != null) {
                     Text(
@@ -1858,6 +1860,7 @@ private fun QuizSummary(
                                 } else {
                                     "All answered items correct"
                                 },
+                                textAlign = TextAlign.Center,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = correctColor(LocalKanaColors.current.isDark),
                             )
@@ -1971,7 +1974,10 @@ private fun QuizSummary(
                             onClick = onRetryWrong,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(retakeLabel(missedCount, skippedCount))
+                            Text(
+                                text = retakeLabel(missedCount, skippedCount),
+                                textAlign = TextAlign.Center,
+                            )
                         }
                     }
                 } else {
@@ -2019,6 +2025,7 @@ private fun QuizSummary(
                                 } else {
                                     "Nothing under $retakeThreshold"
                                 },
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }

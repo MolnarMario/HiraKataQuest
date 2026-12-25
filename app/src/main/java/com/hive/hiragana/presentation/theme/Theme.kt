@@ -15,8 +15,19 @@ private val LightColors = lightColorScheme(
     primaryContainer = VermilionContainer,
     onPrimaryContainer = OnVermilionContainer,
     secondary = IndigoSecondary,
+    secondaryContainer = IndigoContainer,
+    onSecondaryContainer = OnIndigoContainer,
     background = WashiBackground,
     surface = WashiBackground,
+    surfaceVariant = WashiSurfaceVariant,
+    onSurfaceVariant = WashiOnSurfaceVariant,
+    outline = WashiOutline,
+    outlineVariant = WashiOutlineVariant,
+    surfaceContainerLowest = PaperWhite,
+    surfaceContainerLow = WashiContainerLow,
+    surfaceContainer = WashiContainer,
+    surfaceContainerHigh = WashiContainerHigh,
+    surfaceContainerHighest = WashiContainerHighest,
 )
 
 // The "sumi / night-washi" dark scheme: the vermilion brand at M3 dark tones
