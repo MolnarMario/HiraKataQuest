@@ -7,7 +7,7 @@ import androidx.compose.ui.graphics.Color
  * `dark` (read `LocalKanaColors.current.isDark` at the call site, the same
  * pattern as [scoreSpectrumColor]).
  *
- * A CORRECT answer is green everywhere (owner decision: the vermilion `primary`
+ * A CORRECT answer is green everywhere (owner decision: the red `primary`
  * read like a mistake). A MISS is a soft amber in low-stakes PRACTICE
  * (flashcards); the graded quiz keeps `colorScheme.error` red. The "How to
  * remember" reveal chip uses a calm teal so help never looks like an error.

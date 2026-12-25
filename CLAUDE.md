@@ -517,10 +517,14 @@ app/src/main/java/com/hive/hiragana/
                                            flashcardNext/closeReadingFlashcards)
                                            + PracticeUiState (+ appMode, readingStats) + Factory
   presentation/theme/                      Color.kt, KanaColors.kt (paper palette), ScoreColors.kt,
-                                           FeedbackColors.kt, Type.kt, Theme.kt (light "washi" +
-                                           dark "sumi" schemes; every surface role is set in both,
-                                           because an unset one falls back to Material's lavender).
-                                           LightContrastTest pins 4.5:1 for small text in light
+                                           FeedbackColors.kt, Type.kt, Theme.kt (white/cool gray and
+                                           near-black schemes with the icon's flag red #BC002D.
+                                           Owner's rules, 2026-12-25: no cream, brown, pink or
+                                           black blocks. Solid red = main action; selected and
+                                           secondary buttons = secondaryContainer, gray with red
+                                           content. Every surface role is set in both, because an
+                                           unset one falls back to Material's lavender).
+                                           LightContrastTest pins 4.5:1 for small text
 ```
 
 ## Conventions & architecture rules

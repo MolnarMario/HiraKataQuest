@@ -166,7 +166,7 @@ fun MnemonicBadge(
     Surface(
         onClick = { showDialog = true },
         shape = RoundedCornerShape(percent = 50),
-        // Calm teal (not the vermilion primary): a revealed hint is help, not a
+        // Calm teal (not the red primary): a revealed hint is help, not a
         // mistake. Still distinct from the divergence chip's secondaryContainer.
         color = hintColors.container,
         contentColor = hintColors.content,
@@ -714,7 +714,7 @@ private const val OVERLAYS_ENABLED = false
 /**
  * The kana's real KanjiVG strokes as muted-grey centerlines. When overlays
  * are enabled ([OVERLAYS_ENABLED]) the mnemonic's accent overlay is drawn on
- * top in the theme's vermilion, both in the shared viewBox space, so the
+ * top in the theme's red, both in the shared viewBox space, so the
  * drawing sits ON the shape the learner traces. Currently overlays are off,
  * so this renders the plain grey specimen for every kana.
  */

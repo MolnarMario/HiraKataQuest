@@ -192,7 +192,7 @@ fun PracticeScreen(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        // The Surface paints the washi background edge-to-edge (behind the
+        // The Surface paints the app background edge-to-edge (behind the
         // system bars — see enableEdgeToEdge in MainActivity); the routing Box
         // insets ALL content by safeDrawing (status/nav bars + display cutout
         // + keyboard), so every when{} branch below is covered by this one

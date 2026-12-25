@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -2837,16 +2838,19 @@ private fun SelectableGridCell(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    // Selected cells take the same red outline as the list rows.
     val container = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
+        MaterialTheme.colorScheme.secondaryContainer
     } else {
         MaterialTheme.colorScheme.surfaceVariant
     }
+    val outline = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
     Box(
         modifier = Modifier
             .aspectRatio(1f)
             .clip(RoundedCornerShape(8.dp))
             .background(container)
+            .border(1.5.dp, outline, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
     ) {
         Column(
@@ -3067,16 +3071,19 @@ private fun SelectableChartCell(
         val value = character.character
         onDispose { cellBounds.remove(value) }
     }
+    // Selected cells take the same red outline as the list rows.
     val container = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
+        MaterialTheme.colorScheme.secondaryContainer
     } else {
         MaterialTheme.colorScheme.surfaceVariant
     }
+    val outline = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
     Box(
         modifier = modifier
             .onGloballyPositioned { cellBounds[character.character] = it.boundsInWindow() }
             .clip(RoundedCornerShape(8.dp))
             .background(container)
+            .border(1.5.dp, outline, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
     ) {
         Column(

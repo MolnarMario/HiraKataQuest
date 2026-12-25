@@ -15,7 +15,7 @@ private val LightSpectrumStops = listOf(
 // The dark-appearance twin: the SAME hue ramp at low luminance, so the dark
 // scheme's LIGHT onSurface/onSurfaceVariant text reads on every tint (the
 // light pastels would swallow it). Stays distinct from the unscored fallback
-// tint (SumiSurfaceVariant 0xFF3D362D) so scored vs. unscored still reads.
+// tint (DarkSurfaceVariant) so scored vs. unscored still reads.
 private val DarkSpectrumStops = listOf(
     0.0f to Color(0xFF5C2E28), // deep clay red
     0.4f to Color(0xFF5C4326), // deep amber

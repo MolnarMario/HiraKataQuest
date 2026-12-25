@@ -153,7 +153,7 @@ fun ConceptInfoIcon(
             imageVector = Icons.Outlined.Info,
             contentDescription = contentDescription,
             // A muted, neutral tint: this is a "here's something helpful to
-            // know" affordance, not a warning (the primary vermilion read as
+            // know" affordance, not a warning (the primary red read as
             // alarmist).
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(15.dp),
@@ -195,7 +195,7 @@ fun KanaOverviewButton(
 ) {
     var showDialog by rememberSaveable { mutableStateOf(false) }
 
-    // Neutral grey content (not the primary vermilion) so it reads as a calm
+    // Neutral grey content (not the primary red) so it reads as a calm
     // helper link rather than a warning.
     TextButton(
         onClick = { showDialog = true },
