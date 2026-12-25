@@ -98,7 +98,7 @@ Paths are relative to `app/src/main/java/com/hive/hiragana/presentation/`. Do th
 
 ### 4.1 Small text fixes
 - [ ] "1 strokes" → "1 stroke" in `characterSubtitle` (`LibraryScreen.kt`).
-- [ ] "Tap anything to practice it freely." also shows under "No words match". Hide it when the list is empty, in all three places it appears.
+- [ ] "Tap anything to practice it freely." also shows under "No words match". Hide it when the list is empty. Check its two siblings in `LibraryScreen.kt` as well: "Tap any cell…" and "Tap any word…".
 - [ ] `QuizScoreThresholdStepper` (`QuizScreen.kt`): 70 and 90 split onto separate lines around the stepper. Put them together on one row under it.
 - [ ] The Library's grid icon is drawn larger than its neighbors. Match their visual size.
 
