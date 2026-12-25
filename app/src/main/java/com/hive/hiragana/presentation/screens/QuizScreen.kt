@@ -91,6 +91,7 @@ import com.hive.hiragana.presentation.components.MnemonicBadge
 import com.hive.hiragana.presentation.components.MnemonicHintButton
 import com.hive.hiragana.presentation.components.MultipleChoiceOptionsGrid
 import com.hive.hiragana.presentation.components.MultipleChoiceRowHeight
+import com.hive.hiragana.presentation.components.SettingsSwitchRow
 import com.hive.hiragana.presentation.components.mcqGridRows
 import com.hive.hiragana.presentation.components.PronunciationButton
 import com.hive.hiragana.presentation.components.fontScaleFraction
@@ -355,6 +356,13 @@ private fun QuizTimerChip(quiz: QuizState, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Side margin outside the setup card and padding inside it. Kept to 16dp so the
+ * four scoring choices fit one segmented row on a 384dp phone, as they do in
+ * the Options sheet; at 24dp + 24dp [ChoiceRow] ran out of width and stacked.
+ */
+private val QuizSetupMargin = 16.dp
+
 @Composable
 private fun QuizSetup(
     quiz: QuizState,
@@ -403,13 +411,13 @@ private fun QuizSetup(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
+                .padding(horizontal = QuizSetupMargin)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.Center,
         ) {
             Card {
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier.padding(QuizSetupMargin),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text(
@@ -469,24 +477,13 @@ private fun QuizSetup(
                     // Optional stopwatch — shared by both quiz kinds. Counts up
                     // for the whole run and shows the total on the summary; no
                     // per-question pressure.
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Timer",
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Text(
-                                text = "Show a stopwatch while you go and your total " +
-                                    "time on the summary.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = quiz.timerEnabled,
-                            onCheckedChange = onSetTimerEnabled,
-                        )
-                    }
+                    SettingsSwitchRow(
+                        title = "Timer",
+                        hint = "Show a stopwatch while you go and your total " +
+                            "time on the summary.",
+                        checked = quiz.timerEnabled,
+                        onCheckedChange = onSetTimerEnabled,
+                    )
                     if (reading) {
                         // Direction first: it decides what the item even asks,
                         // which the answer-style control below then qualifies.
@@ -564,102 +561,47 @@ private fun QuizSetup(
                         // Only meaningful when memory hints are globally on; the
                         // pre-answer Hint button is gated on both.
                         if (mnemonicsEnabled) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Hints during the quiz",
-                                        style = MaterialTheme.typography.titleSmall,
-                                    )
-                                    Text(
-                                        text = "Show a “Hint” button on each item to peek at " +
-                                            "its memory aid. Turn off to test yourself cold.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Switch(
-                                    checked = quiz.showHints,
-                                    onCheckedChange = onSetShowHints,
-                                )
-                            }
+                            SettingsSwitchRow(
+                                title = "Hints during the quiz",
+                                hint = "Show a “Hint” button on each item to peek at " +
+                                    "its memory aid. Turn off to test yourself cold.",
+                                checked = quiz.showHints,
+                                onCheckedChange = onSetShowHints,
+                            )
                         }
                         if (isWordSource) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Also test meaning",
-                                        style = MaterialTheme.typography.titleSmall,
-                                    )
-                                    Text(
-                                        text = "As well as the reading, ask what the word means.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Switch(
-                                    checked = quiz.readingTestMeaning,
-                                    onCheckedChange = onSetTestMeaning,
-                                )
-                            }
+                            SettingsSwitchRow(
+                                title = "Also test meaning",
+                                hint = "As well as the reading, ask what the word means.",
+                                checked = quiz.readingTestMeaning,
+                                onCheckedChange = onSetTestMeaning,
+                            )
                         }
                     } else {
                         // Same per-run pre-answer hints toggle as the reading
                         // quiz, gated on the global memory-hints setting.
                         if (mnemonicsEnabled) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Hints during the quiz",
-                                        style = MaterialTheme.typography.titleSmall,
-                                    )
-                                    Text(
-                                        text = "Show a “Hint” button on each item to peek at " +
-                                            "its memory aid. Turn off to test yourself cold.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Switch(
-                                    checked = quiz.showHints,
-                                    onCheckedChange = onSetShowHints,
-                                )
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Practice grid",
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                Text(
-                                    text = "The crosshair cell behind your writing",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Switch(
-                                checked = quiz.showGrid,
-                                onCheckedChange = { onToggleGrid() },
+                            SettingsSwitchRow(
+                                title = "Hints during the quiz",
+                                hint = "Show a “Hint” button on each item to peek at " +
+                                    "its memory aid. Turn off to test yourself cold.",
+                                checked = quiz.showHints,
+                                onCheckedChange = onSetShowHints,
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Stroke animation",
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                Text(
-                                    text = "After you submit, play the answer's stroke " +
-                                        "order in the corner. Turn off to just compare shapes.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Switch(
-                                checked = quiz.showStrokeDemo,
-                                onCheckedChange = onSetShowStrokeDemo,
-                            )
-                        }
+                        SettingsSwitchRow(
+                            title = "Practice grid",
+                            hint = "The crosshair cell behind your writing",
+                            checked = quiz.showGrid,
+                            onCheckedChange = { onToggleGrid() },
+                        )
+                        SettingsSwitchRow(
+                            title = "Stroke animation",
+                            hint = "After you submit, play the answer's stroke " +
+                                "order in the corner. Turn off to just compare shapes.",
+                            checked = quiz.showStrokeDemo,
+                            onCheckedChange = onSetShowStrokeDemo,
+                        )
                         Text(
                             text = "Score my writing",
                             style = MaterialTheme.typography.titleSmall,

@@ -126,6 +126,7 @@ import com.hive.hiragana.domain.model.PracticeSetType
 import com.hive.hiragana.presentation.components.BrushColorPicker
 import com.hive.hiragana.presentation.components.BrushEffectPicker
 import com.hive.hiragana.drawing.canvas.BrushEffect
+import com.hive.hiragana.presentation.components.SettingsSwitchRow
 import com.hive.hiragana.presentation.components.fontScaleFraction
 import com.hive.hiragana.presentation.components.rememberEqualShareTextScale
 import com.hive.hiragana.presentation.components.rememberUniformTextScale
@@ -1532,40 +1533,6 @@ private fun ScopeToggleRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-/**
- * A labelled settings switch row (title + hint on the left, Switch on the
- * right) — the shared shape of the scope sheet's non-scope toggles (the two
- * read-aloud rows and Memory hints), so their layout can't drift apart.
- */
-@Composable
-private fun SettingsSwitchRow(
-    title: String,
-    hint: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Text(
-                text = hint,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
