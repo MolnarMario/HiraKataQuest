@@ -25,6 +25,9 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The default also asks for `tools`, which Google no longer offers.
+          packages: platform-tools
 
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4

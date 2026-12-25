@@ -9,27 +9,64 @@ Android app for practicing hiragana handwriting: trace a light-grey ghost glyph 
 ### Path A — Android Studio (any machine)
 Open the project root in Android Studio Koala or newer. Gradle sync provisions Gradle 8.7 from `gradle/wrapper/gradle-wrapper.properties`. Run the `app` configuration.
 
-### Path B — CLI on THIS machine (verified BUILD SUCCESSFUL 2026-07-03, ~2 min)
-Locally provisioned toolchain (not on PATH):
+### Path B — CLI on the owner's Windows PC (verified 2026-12-25)
+Installed per user, without Android Studio, and not on PATH:
 
 | Tool | Location |
 |---|---|
-| JDK 17 (portable Temurin) | `C:\Users\Mario\.jdks\jdk-17.0.19+10` |
-| Android SDK (platforms;android-34, build-tools;34.0.0, licenses accepted) | `C:\Users\Mario\AppData\Local\Android\Sdk` |
-| Gradle 8.7 | `C:\Users\Mario\.gradle-dist\gradle-8.7\bin\gradle.bat` |
+| JDK 17 (portable Temurin) | `$HOME\.jdks\jdk-17*` |
+| Android SDK (platform 34, build-tools 34.0.0, emulator, Android 16 Google Play image) | `$HOME\AppData\Local\Android\Sdk` |
+| Gradle 8.7 | `$HOME\.gradle-dist\gradle-8.7\bin\gradle.bat` |
+| Virtual-phone scripts | `$HOME\AndroidPhones\` (`phone.ps1`, `ui.sh`) |
 
-PowerShell:
+Build, from the root of your checkout or lane (PowerShell):
 ```powershell
-$env:JAVA_HOME = 'C:\Users\Mario\.jdks\jdk-17.0.19+10'
-$env:ANDROID_HOME = 'C:\Users\Mario\AppData\Local\Android\Sdk'
-& 'C:\Users\Mario\.gradle-dist\gradle-8.7\bin\gradle.bat' -p 'C:\Users\Mario\Downloads\hive-test2' assembleDebug --console=plain
+$env:JAVA_HOME = (Get-ChildItem "$HOME\.jdks" -Directory -Filter 'jdk-17*')[0].FullName
+$env:ANDROID_HOME = "$HOME\AppData\Local\Android\Sdk"
+& "$HOME\.gradle-dist\gradle-8.7\bin\gradle.bat" assembleDebug --console=plain
 ```
-APK lands at `app/build/outputs/apk/debug/app-debug.apk`.
+A first build in a new lane takes about 5 minutes. The APK lands at `app/build/outputs/apk/debug/app-debug.apk`. Unit tests: the same command with `testDebugUnitTest`.
 
 Notes:
 - **No Gradle wrapper JAR / `gradlew` scripts are committed** — only `gradle-wrapper.properties`. On other machines run `gradle wrapper --gradle-version 8.7` once, or use a standalone Gradle 8.7 as above.
-- `local.properties` (machine-local, gitignored) already pins `sdk.dir` to the SDK path above.
-- Toolchain details also recorded in user memory: `android-build-toolchain.md`.
+- `local.properties` is gitignored and not needed here: `ANDROID_HOME` is enough.
+
+### Run it on a virtual phone (no real device needed)
+
+| Phone | `-Phone` | `ui.sh` name | adb serial | Layout size |
+|---|---|---|---|---|
+| Pixel 7 | `Pixel_7` | `pixel` | `emulator-5554` | 411 × 914 dp |
+| Galaxy S26 Ultra | `Galaxy_S26_Ultra` | `s26` | `emulator-5556` | 384 × 832 dp |
+
+**Run one phone at a time** (owner's request): both together run the PC out of memory and Android stalls.
+
+```powershell
+$phone = 'Pixel_7'; $serial = 'emulator-5554'   # S26 Ultra: 'Galaxy_S26_Ultra' and 'emulator-5556'
+$adb = "$HOME\AppData\Local\Android\Sdk\platform-tools\adb.exe"   # adb isn't on PATH
+# Start the phone. The window opens at real-life size; the desktop shortcuts do the same.
+powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\AndroidPhones\phone.ps1" -Phone $phone
+$giveUp = (Get-Date).AddMinutes(3)
+while ((& $adb -s $serial shell getprop sys.boot_completed 2>$null) -ne '1' -and (Get-Date) -lt $giveUp) { Start-Sleep 2 }
+& $adb -s $serial install -r app\build\outputs\apk\debug\app-debug.apk
+if ($LASTEXITCODE -eq 0) { & $adb -s $serial shell am start -n com.hive.hiragana/.MainActivity }
+else { "INSTALL FAILED on ${phone}: it did not start, or it still has the old build. Do not test it." }
+```
+
+To click through screens and take screenshots, use `ui.sh` from Git Bash (its header lists every step). Its first argument is `pixel` or `s26`, whichever phone is open:
+```bash
+bash ~/AndroidPhones/ui.sh pixel tap:Writing wait:2 shot:library texts
+bash ~/AndroidPhones/ui.sh pixel "sh:settings put system font_scale 1.3"   # set back to 1.0 afterwards
+```
+
+Check UI changes on both phones, in light and dark (Options sheet → Appearance), at font scale 1.0 and 1.3. When you're done with a phone, and always before starting the other one, close it:
+```powershell
+& $adb -s $serial emu kill
+```
+
+- `uiautomator` sees nothing while the loading spinner is up. Right after a phone restarts, loading can take 20+ seconds, so wait and retry.
+- "System UI isn't responding" is the phone being short of memory, not the app: `& $adb -s $serial reboot`.
+- A black app screen whose buttons still respond was seen once (2026-12-25), cleared by restarting the app, and could not be reproduced. Report it if it returns.
+- The emulator can't show S Pen pressure, palm rejection or Samsung's One UI behavior.
 
 ## Project structure
 
