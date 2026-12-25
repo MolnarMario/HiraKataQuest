@@ -592,3 +592,4 @@ Before doing substantial work, read `.aihive/board.md`. Append terse, dated entr
 - `docs/PHASE2-DESIGN.md` — Phase 2 contract (strokeAnimations schema, engine API, UI contract) + as-built notes.
 - `docs/PHASE3-DESIGN.md` — Phase 3 contract (SRS scheduler, lesson generator, vocabulary unlocking, Room v2 migration, session UI) + as-built amendments (guided study since removed 2026-07-05 — see HISTORY).
 - `docs/HISTORY.md` — build/session history and Phase 1 vs Phase 2 vs Phase 3 status.
+- `docs/UX-UI-NEXT-STEPS.md` — open UX/UI work (phases 3 and 4) and the owner's color rules.
