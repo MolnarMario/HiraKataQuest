@@ -65,7 +65,7 @@ Check UI changes on both phones, in light and dark (Options sheet → Appearance
 
 - `uiautomator` sees nothing while the loading spinner is up. Right after a phone restarts, loading can take 20+ seconds, so wait and retry.
 - "System UI isn't responding" is the phone being short of memory, not the app: `& $adb -s $serial reboot`.
-- A black app screen whose buttons still respond was seen once (2026-12-25), cleared by restarting the app, and could not be reproduced. Report it if it returns.
+- A black or half-faded screen right after opening a phone is the emulator resuming its saved state badly, not the app (seen twice, 2026-12-25; most resumes are fine). Restart the app, and if it's still wrong, reboot the phone as above.
 - The emulator can't show S Pen pressure, palm rejection or Samsung's One UI behavior.
 
 ## Project structure
