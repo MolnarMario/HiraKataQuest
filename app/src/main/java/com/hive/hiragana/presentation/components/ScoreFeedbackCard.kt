@@ -150,8 +150,7 @@ fun ScoringInfoDialog(onDismiss: () -> Unit) {
                 InfoSection(
                     title = "Fit",
                     body = "How well you fill and centre the guide cell. Fit only " +
-                        "measures the box, so it adjusts your Form score rather " +
-                        "than standing in for it: neat placement can't earn a " +
+                        "adjusts your Form score: neat placement can't earn a " +
                         "good score on the wrong shape.",
                 )
                 InfoSection(
@@ -159,14 +158,15 @@ fun ScoringInfoDialog(onDismiss: () -> Unit) {
                     body = "Your ink is also checked by the device's handwriting " +
                         "recognizer. If it reads as something else you'll see " +
                         "“Looks more like …” and the score is trimmed a little. " +
-                        "It's only a nudge: the shape comparison above knows " +
-                        "which character you were aiming for, and the recognizer " +
-                        "doesn't.",
+                        "It's only a nudge: the recognizer doesn't know which " +
+                        "character you were aiming for.",
                 )
                 Text(
                     text = "Every score is measured from what you drew, so ink " +
                         "that isn't the character scores near zero. Scores are " +
-                        "advice only and never lock or gate anything.",
+                        "advice only and never lock or gate anything. In a quiz, " +
+                        "your result uses the score at submission; the handwriting " +
+                        "check can still adjust the score in your Library afterwards.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

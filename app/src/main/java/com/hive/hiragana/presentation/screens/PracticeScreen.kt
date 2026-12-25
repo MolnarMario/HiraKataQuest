@@ -1,6 +1,8 @@
 package com.hive.hiragana.presentation.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,6 +16,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
+import com.hive.hiragana.presentation.components.confirmHaptic
 import com.hive.hiragana.presentation.components.fontScaleFraction
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -116,6 +121,7 @@ fun PracticeScreen(
     // One-shot user messages (e.g. the result of "generate a set from my strong
     // kana") surface as a toast, then clear so they don't repeat on recomposition.
     val context = LocalContext.current
+    val view = LocalView.current
     LaunchedEffect(uiState.transientMessage) {
         uiState.transientMessage?.let { message ->
             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
@@ -197,15 +203,35 @@ fun PracticeScreen(
         // insets ALL content by safeDrawing (status/nav bars + display cutout
         // + keyboard), so every when{} branch below is covered by this one
         // modifier and nothing renders under bars or cutouts.
+        val route = uiState.route
+        // A new screen fades in; the old one is simply gone. AnimatedContent or
+        // Crossfade would keep it alive while its state (uiState.quiz, say) is
+        // already null, with two BackHandlers active. Keyed on the route alone,
+        // so moving between two characters or cards never fades.
+        val fade = remember(route) { Animatable(0f) }
+        LaunchedEffect(fade) { fade.animateTo(1f, tween(ScreenFadeMillis)) }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .graphicsLayer { alpha = fade.value },
         ) {
-        when {
-            uiState.isLoading -> CenteredBox { CircularProgressIndicator() }
+        when (route) {
+            Route.LOADING -> CenteredBox {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    CircularProgressIndicator()
+                    Text(
+                        text = "Loading your library…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
 
-            uiState.errorMessage != null -> CenteredBox {
+            Route.ERROR -> CenteredBox {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -221,16 +247,17 @@ fun PracticeScreen(
                 }
             }
 
-            uiState.appMode == null -> {
+            Route.OPENING -> {
                 // Home: pick a track. Back here falls through to the system (exit).
                 OpeningScreen(
                     onPick = viewModel::setAppMode,
+                    handwrittenSpecimen = uiState.characters.firstOrNull { it.character == "き" },
                     beginnerMode = uiState.beginnerMode,
                     onSetBeginnerMode = viewModel::setBeginnerMode,
                 )
             }
 
-            uiState.quiz != null -> {
+            Route.QUIZ -> {
                 BackHandler { viewModel.closeQuiz() }
                 QuizScreen(
                     quiz = uiState.quiz ?: return@Surface,
@@ -238,6 +265,8 @@ fun PracticeScreen(
                     // a saved set) so the count presets, the "All" label, and
                     // the stepper match the pool startQuiz will build.
                     deckSize = uiState.quizSourceSize(uiState.quiz?.selectedSetId),
+                    activeScript = uiState.activeScript,
+                    scopeSize = uiState.quizSourceSize(null),
                     // Scope the "Practice from" dropdown to the active script so it
                     // matches the Library's Sets tab (a set is built in one writing
                     // system); otherwise Katakana sets leak into a Hiragana quiz.
@@ -248,6 +277,7 @@ fun PracticeScreen(
                     onSelectSource = viewModel::setQuizSource,
                     onStart = viewModel::startQuiz,
                     onSubmit = {
+                        view.confirmHaptic()
                         // Pass the per-kana cells too so a WORD quiz item scores
                         // cell-by-cell (harmless for a single character).
                         viewModel.quizSubmit(
@@ -292,7 +322,7 @@ fun PracticeScreen(
                 )
             }
 
-            uiState.readingFlashcard != null -> {
+            Route.FLASHCARDS -> {
                 BackHandler { viewModel.closeReadingFlashcards() }
                 ReadingFlashcardScreen(
                     state = uiState.readingFlashcard ?: return@Surface,
@@ -312,7 +342,7 @@ fun PracticeScreen(
                 )
             }
 
-            uiState.appMode == AppMode.READING || uiState.isLibraryOpen -> {
+            Route.LIBRARY -> {
                 // The Library is the shared hub: Reading always lands here;
                 // Writing opens it on demand. Hardware Back and the in-app Back
                 // arrow both go to the opening "home" screen (home → Back → exit),
@@ -421,7 +451,7 @@ fun PracticeScreen(
                 )
             }
 
-            else -> {
+            Route.PRACTICE -> {
                 // Free practice is a "detail" screen: hardware Back returns to
                 // the Library rather than exiting the app.
                 BackHandler { viewModel.openLibrary() }
@@ -446,6 +476,22 @@ fun PracticeScreen(
     }
 }
 
+/** The one screen showing, in priority order (see [route]). */
+private enum class Route { LOADING, ERROR, OPENING, QUIZ, FLASHCARDS, LIBRARY, PRACTICE }
+
+private val PracticeUiState.route: Route
+    get() = when {
+        isLoading -> Route.LOADING
+        errorMessage != null -> Route.ERROR
+        appMode == null -> Route.OPENING
+        quiz != null -> Route.QUIZ
+        readingFlashcard != null -> Route.FLASHCARDS
+        appMode == AppMode.READING || isLibraryOpen -> Route.LIBRARY
+        else -> Route.PRACTICE
+    }
+
+private const val ScreenFadeMillis = 150
+
 @Composable
 private fun PracticeContent(
     uiState: PracticeUiState,
@@ -454,6 +500,7 @@ private fun PracticeContent(
 ) {
     val character = uiState.currentCharacter
     val activeWord = uiState.freeWord
+    val view = LocalView.current
 
     // Ink for the active theme (dark mode keeps its own ink; see PracticeScreen).
     val activeInkColor = Color(
@@ -529,8 +576,7 @@ private fun PracticeContent(
             // "see the kanji" chip (opt-in via the Kanji-reference toggle; never
             // applies to single-character practice).
             val hasKanji = uiState.kanjiHintsEnabled && activeWord?.kanji != null
-            val scoredSheet = uiState.scoringMode != ScoringMode.OFF &&
-                uiState.practiceLayout == PracticeLayout.SINGLE
+            val scoredSheet = uiState.isScoredSheet
             TracingCanvas(
                 canvasState = canvasState,
                 characters = uiState.canvasGlyphs,
@@ -661,13 +707,14 @@ private fun PracticeContent(
             // is a 1×1-only feature, so only the SINGLE layout keeps the
             // Submit two-step.
             repetitionMode = uiState.practiceLayout != PracticeLayout.SINGLE,
-            // Scoring Off (Study Scope → "Score my writing" = Off) drops
+            // Scoring Off (Options → "Score my writing" = Off) drops
             // the Submit/score step, leaving just Undo · Clear · Next.
             scoringEnabled = uiState.scoringMode != ScoringMode.OFF,
             canUndo = canvasState.canUndo,
             onUndo = { canvasState.undoLastStroke() },
             onClear = { canvasState.clear() },
             onSubmit = {
+                view.confirmHaptic()
                 viewModel.freeSubmit(
                     canvasState.currentSession,
                     canvasState.lastCell,
@@ -744,7 +791,7 @@ private fun UpdateDialog(
             confirmButton = { TextButton(onClick = onUpdate) { Text("Update") } },
             dismissButton = {
                 Row {
-                    TextButton(onClick = onSkip) { Text("Skip") }
+                    TextButton(onClick = onSkip) { Text("Skip this version") }
                     TextButton(onClick = onLater) { Text("Later") }
                 }
             },

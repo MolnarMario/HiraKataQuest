@@ -11,7 +11,7 @@ package com.hive.hiragana.domain.model
  *   ghost, stroke-order demo, geometry/ML-Kit scoring. This is the original app.
  *
  * The learner picks a track on the opening screen and can flip between them from
- * the Study-scope sheet. Persisted via
+ * the Options sheet. Persisted via
  * [com.hive.hiragana.domain.repository.SettingsRepository]; a null stored value
  * means "not chosen yet" → show the opening screen.
  */

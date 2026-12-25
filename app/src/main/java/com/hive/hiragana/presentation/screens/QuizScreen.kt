@@ -62,6 +62,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -75,6 +76,7 @@ import com.hive.hiragana.domain.model.PracticeLayout
 import com.hive.hiragana.domain.model.PracticeSet
 import com.hive.hiragana.domain.model.PracticeSetType
 import com.hive.hiragana.domain.model.PrintDivergence
+import com.hive.hiragana.domain.model.Script
 import com.hive.hiragana.domain.model.StreakEncouragement
 import com.hive.hiragana.domain.scoring.CharacterScore
 import com.hive.hiragana.domain.scoring.ScoringMode
@@ -83,6 +85,7 @@ import com.hive.hiragana.drawing.canvas.BrushEffect
 import com.hive.hiragana.drawing.canvas.CanvasState
 import com.hive.hiragana.domain.audio.VoiceStatus
 import com.hive.hiragana.presentation.components.AnimatedStrokePreview
+import com.hive.hiragana.presentation.components.AnnounceVerdict
 import com.hive.hiragana.presentation.components.AutoShrinkText
 import com.hive.hiragana.presentation.components.ChoiceRow
 import com.hive.hiragana.presentation.components.CustomMnemonicStore
@@ -94,9 +97,13 @@ import com.hive.hiragana.presentation.components.MultipleChoiceRowHeight
 import com.hive.hiragana.presentation.components.SettingsSwitchRow
 import com.hive.hiragana.presentation.components.MissedChoice
 import com.hive.hiragana.presentation.components.SpentOptionRows
+import com.hive.hiragana.presentation.components.StudyProgressBar
+import com.hive.hiragana.presentation.components.confirmHaptic
+import com.hive.hiragana.presentation.components.mainActionColors
 import com.hive.hiragana.presentation.components.qualityBand
 import com.hive.hiragana.presentation.components.PronunciationButton
 import com.hive.hiragana.presentation.components.fontScaleFraction
+import com.hive.hiragana.presentation.components.rejectHaptic
 import com.hive.hiragana.presentation.components.toNonScalingSp
 import com.hive.hiragana.presentation.components.PrintDivergenceBadge
 import com.hive.hiragana.presentation.components.SpecialKanaBadge
@@ -146,6 +153,10 @@ import kotlinx.coroutines.delay
 fun QuizScreen(
     quiz: QuizState,
     deckSize: Int,
+    // Names the source used when no set is picked: the active script's
+    // characters in scope ("Hiragana · 46 characters").
+    activeScript: Script,
+    scopeSize: Int,
     practiceSets: List<PracticeSet>,
     canvasState: CanvasState,
     onSetCount: (Int) -> Unit,
@@ -210,6 +221,8 @@ fun QuizScreen(
             QuizStage.SETUP -> QuizSetup(
                 quiz = quiz,
                 deckSize = deckSize,
+                activeScript = activeScript,
+                scopeSize = scopeSize,
                 practiceSets = practiceSets,
                 onSetCount = onSetCount,
                 onToggleGrid = onToggleGrid,
@@ -372,6 +385,8 @@ private val QuizSetupMargin = 16.dp
 private fun QuizSetup(
     quiz: QuizState,
     deckSize: Int,
+    activeScript: Script,
+    scopeSize: Int,
     practiceSets: List<PracticeSet>,
     onSetCount: (Int) -> Unit,
     onToggleGrid: () -> Unit,
@@ -390,7 +405,6 @@ private fun QuizSetup(
 ) {
     val selectedSet = practiceSets.firstOrNull { it.id == quiz.selectedSetId }
     val isWordSource = selectedSet?.type == PracticeSetType.WORDS
-    val itemNoun = if (isWordSource) "words" else "characters"
     val reading = quiz.kind == QuizKind.READING
     val reverse = quiz.readingDirection == ReadingDirection.ROMAJI_TO_KANA
     Column(modifier = Modifier.fillMaxSize()) {
@@ -441,10 +455,12 @@ private fun QuizSetup(
                             reading ->
                                 "See the printed character or word and recall its " +
                                     "reading. Choose or type the romaji."
+                            scoringMode == ScoringMode.OFF ->
+                                "See the romaji and write the kana from memory. " +
+                                    "The guide appears after you submit."
                             else ->
-                                "Each item is prompted by its sound only, with no ghost " +
-                                    "guide to trace. Write it, check the answer, see your " +
-                                    "score."
+                                "See the romaji and write the kana from memory. " +
+                                    "The guide and your score appear after you submit."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -459,13 +475,16 @@ private fun QuizSetup(
                         )
                         QuizSourcePicker(
                             selectedSet = selectedSet,
+                            scopeLabel = quizSourceLabel(
+                                activeScript.displayName, scopeSize, PracticeSetType.CHARACTERS,
+                            ),
                             practiceSets = practiceSets,
                             onSelectSource = onSelectSource,
                         )
                     }
 
                     Text(
-                        text = "How many $itemNoun?",
+                        text = "How many?",
                         style = MaterialTheme.typography.titleSmall,
                     )
                     val countOptions = quizCountOptions(deckSize)
@@ -623,14 +642,19 @@ private fun QuizSetup(
                             onSelect = { onSetScoringMode(SCORING_CHOICES[it].first) },
                         )
                     }
-                    Button(
-                        onClick = onStart,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Start quiz")
-                    }
                 }
             }
+        }
+
+        // Outside the scrolling form, so it stays on screen whatever the form's
+        // length, and above the keyboard while a number is typed.
+        Button(
+            onClick = onStart,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = QuizSetupMargin, vertical = 12.dp),
+        ) {
+            Text("Start quiz")
         }
     }
 }
@@ -787,8 +811,11 @@ private fun ReadingQuizRunning(
         readingOptions(current.subtitle.orEmpty(), quiz.items.mapNotNull { it.subtitle }, quiz.index + 7)
     }
 
+    val view = LocalView.current
     fun finish() {
-        onReadingResult(romajiOk == true && (!needMeaning || meaningOk == true))
+        val correct = romajiOk == true && (!needMeaning || meaningOk == true)
+        if (correct) view.confirmHaptic() else view.rejectHaptic()
+        onReadingResult(correct)
     }
 
     // Typing ergonomics, mirroring the reading flashcard: the answer field and
@@ -836,7 +863,8 @@ private fun ReadingQuizRunning(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            // The progress bar below stands in for the bottom padding.
+            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OutlinedButton(onClick = { showExitConfirm = true }) { Text("Exit") }
@@ -852,6 +880,7 @@ private fun ReadingQuizRunning(
             Spacer(modifier = Modifier.weight(1f))
             QuizTimerChip(quiz)
         }
+        StudyProgressBar(number = quiz.index + 1, total = quiz.items.size)
 
         BoxWithConstraints(
             modifier = Modifier
@@ -1038,6 +1067,7 @@ private fun ReadingQuizRunning(
                         )
                         Button(
                             onClick = { submitTyped() },
+                            colors = mainActionColors(skip = !quiz.revealed && typed.isBlank()),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(56.dp),
@@ -1182,8 +1212,10 @@ private fun ReadingRevealContent(
     // a gentle red streak-broken line when wrong), falling back to the plain
     // verdict when there is no streak message. One line: a second would push the
     // badges out of the reveal reserve.
+    val verdict = streakMessage ?: if (allOk) "Correct!" else "Not quite"
+    AnnounceVerdict(verdict)
     AutoShrinkText(
-        text = streakMessage ?: if (allOk) "Correct!" else "Not quite",
+        text = verdict,
         style = MaterialTheme.typography.titleMedium,
         color = if (allOk) correctColor(LocalKanaColors.current.isDark) else MaterialTheme.colorScheme.error,
     )
@@ -1269,13 +1301,20 @@ private fun ReadingResultMark(ok: Boolean) {
     )
 }
 
+/** Names a quiz source by what it holds: "Hiragana · 46 characters", "Colors · 4 words". */
+internal fun quizSourceLabel(name: String, count: Int, type: PracticeSetType): String {
+    val noun = if (type == PracticeSetType.WORDS) "word" else "character"
+    return "$name · $count $noun${if (count == 1) "" else "s"}"
+}
+
 /**
- * The quiz-source dropdown: the default active-script character scope, or any
- * saved practice set. Rendered as a button opening a [DropdownMenu].
+ * The quiz-source dropdown: the default active-script character scope
+ * ([scopeLabel]), or any saved practice set. Rendered as a button opening a [DropdownMenu].
  */
 @Composable
 private fun QuizSourcePicker(
     selectedSet: PracticeSet?,
+    scopeLabel: String,
     practiceSets: List<PracticeSet>,
     onSelectSource: (Long?) -> Unit,
 ) {
@@ -1286,9 +1325,11 @@ private fun QuizSourcePicker(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(
-                text = selectedSet?.let { "${it.name} (${it.members.size})" } ?: "Study scope",
+                text = selectedSet?.let { quizSourceLabel(it.name, it.members.size, it.type) }
+                    ?: scopeLabel,
                 modifier = Modifier.weight(1f),
-                maxLines = 1,
+                // Two lines, so a long set name doesn't push its count off.
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Start,
             )
@@ -1296,16 +1337,15 @@ private fun QuizSourcePicker(
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(
-                text = { Text("Study scope (characters)") },
+                text = { Text(scopeLabel) },
                 onClick = {
                     onSelectSource(null)
                     expanded = false
                 },
             )
             practiceSets.forEach { set ->
-                val kind = if (set.type == PracticeSetType.WORDS) "words" else "chars"
                 DropdownMenuItem(
-                    text = { Text("${set.name} · ${set.members.size} $kind") },
+                    text = { Text(quizSourceLabel(set.name, set.members.size, set.type)) },
                     onClick = {
                         onSelectSource(set.id)
                         expanded = false
@@ -1317,7 +1357,7 @@ private fun QuizSourcePicker(
 }
 
 /**
- * Exact-count row: a numeric text box flanked by −/+ steppers. The box is
+ * The count row under the presets: a numeric text box flanked by −/+ steppers. The box is
  * pre-populated from whatever the presets (or steppers) set; typing a
  * number works the other way and clamps to 1..[deckSize]. The box shows the
  * clamped value immediately (clamped on input, not just echoed from the VM) so
@@ -1336,61 +1376,44 @@ private fun QuizCountEditor(
     LaunchedEffect(count) {
         if (countText.toIntOrNull() != count) countText = count.toString()
     }
-    // Label + hint stacked full-width ABOVE the stepper row: with the old
-    // side-by-side split the label column got whatever the stepper left
-    // over, and at large font scales it wrapped word-by-word ("+" alone on
-    // a line). Stacked, both texts always get the full width.
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column {
-            Text(
-                text = "Exact number",
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Text(
-                text = "Type it, or step with − / +",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilledTonalIconButton(
+            onClick = { onSetCount(count - 1) },
+            enabled = count > 1,
         ) {
-            FilledTonalIconButton(
-                onClick = { onSetCount(count - 1) },
-                enabled = count > 1,
-            ) {
-                Text(text = "−", style = MaterialTheme.typography.titleMedium)
-            }
-            OutlinedTextField(
-                value = countText,
-                onValueChange = { new ->
-                    if (new.length <= 3 && new.all { it.isDigit() }) {
-                        val n = new.toIntOrNull()
-                        if (n == null) {
-                            countText = new // allow a transient empty field
-                        } else {
-                            // Clamp on input so the displayed value always
-                            // equals what the quiz will use, even when the
-                            // clamp lands on the current count (no VM change).
-                            val clamped = n.coerceIn(1, deckSize.coerceAtLeast(1))
-                            countText = clamped.toString()
-                            onSetCount(clamped)
-                        }
+            Text(text = "−", style = MaterialTheme.typography.titleMedium)
+        }
+        OutlinedTextField(
+            value = countText,
+            onValueChange = { new ->
+                if (new.length <= 3 && new.all { it.isDigit() }) {
+                    val n = new.toIntOrNull()
+                    if (n == null) {
+                        countText = new // allow a transient empty field
+                    } else {
+                        // Clamp on input so the displayed value always
+                        // equals what the quiz will use, even when the
+                        // clamp lands on the current count (no VM change).
+                        val clamped = n.coerceIn(1, deckSize.coerceAtLeast(1))
+                        countText = clamped.toString()
+                        onSetCount(clamped)
                     }
-                },
-                // Grows with the font scale so 2-3 digits stay visible.
-                modifier = Modifier.width(72.dp * fontScaleFraction()),
-                textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-            )
-            FilledTonalIconButton(
-                onClick = { onSetCount(count + 1) },
-                enabled = count < deckSize,
-            ) {
-                Text(text = "+", style = MaterialTheme.typography.titleMedium)
-            }
+                }
+            },
+            // Grows with the font scale so 2-3 digits stay visible.
+            modifier = Modifier.width(72.dp * fontScaleFraction()),
+            textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+        )
+        FilledTonalIconButton(
+            onClick = { onSetCount(count + 1) },
+            enabled = count < deckSize,
+        ) {
+            Text(text = "+", style = MaterialTheme.typography.titleMedium)
         }
     }
 }
@@ -1448,151 +1471,164 @@ private fun QuizRunning(
     // 1f) — as large as it can be without perturbing the layout.
     val headerWeight = 0.22f
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(headerWeight * fontGrow)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .weight(headerWeight * fontGrow),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Quiz ${quiz.index + 1}/${quiz.items.size}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Quiz ${quiz.index + 1}/${quiz.items.size}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        QuizTimerChip(quiz)
+                    }
+                    // The prompt is the item under test, so it shrinks (floor
+                    // 20sp) rather than ellipsizing — a long word's romaji must
+                    // stay fully readable at any font scale.
+                    AutoShrinkText(
+                        text = current.prompt,
+                        style = MaterialTheme.typography.displaySmall,
+                        minFontSize = 20.sp,
+                        color = MaterialTheme.colorScheme.onBackground,
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    QuizTimerChip(quiz)
-                }
-                // The prompt is the item under test, so it shrinks (floor
-                // 20sp) rather than ellipsizing — a long word's romaji must
-                // stay fully readable at any font scale.
-                AutoShrinkText(
-                    text = current.prompt,
-                    style = MaterialTheme.typography.displaySmall,
-                    minFontSize = 20.sp,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                // Meaning hint for words (helps recall the whole word).
-                current.subtitle?.let { meaning ->
-                    Text(
-                        text = meaning,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                // Hear the reading — the same sound the romaji prompt already
-                // gives, so it never reveals the glyph shape being tested.
-                // Before Submit the Hint shares this row (TEXT-ONLY here,
-                // showGlyph = false — the shape IS the hidden answer). After
-                // Submit the answer's typed (printed) form appears right here,
-                // in the hint's place, with the "how to remember" pill beside
-                // it — so the reveal lands next to the prompt instead of a tall
-                // block that pushes the header content down.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    PronunciationButton(
-                        glyph = current.answer,
-                        status = ttsStatus,
-                        onSpeak = onSpeak,
-                    )
-                    if (!quiz.submitted && mnemonicsEnabled && quiz.showHints) {
-                        MnemonicHintButton(
-                            unitCharacters = unitCharactersFor(current.answer),
-                            showGlyph = false,
-                            mnemonicChoices = mnemonicChoices,
-                            onChoose = onChooseMnemonic,
-                            customs = customMnemonics,
+                    // Meaning hint for words (helps recall the whole word).
+                    current.subtitle?.let { meaning ->
+                        Text(
+                            text = meaning,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (quiz.revealed) {
-                        AutoShrinkText(
-                            text = current.answer,
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontFamily = PrintFontFamily,
-                            ),
-                            minFontSize = 20.sp,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .padding(start = 8.dp),
+                    // Hear the reading — the same sound the romaji prompt already
+                    // gives, so it never reveals the glyph shape being tested.
+                    // Before Submit the Hint shares this row (TEXT-ONLY here,
+                    // showGlyph = false — the shape IS the hidden answer). After
+                    // Submit the answer's typed (printed) form appears right here,
+                    // in the hint's place, with the "how to remember" pill beside
+                    // it — so the reveal lands next to the prompt instead of a tall
+                    // block that pushes the header content down.
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PronunciationButton(
+                            glyph = current.answer,
+                            status = ttsStatus,
+                            onSpeak = onSpeak,
                         )
-                        if (mnemonicsEnabled) {
-                            MnemonicBadge(
-                                unitCharacters = answerUnits,
-                                iconOnly = true,
+                        if (!quiz.submitted && mnemonicsEnabled && quiz.showHints) {
+                            MnemonicHintButton(
+                                unitCharacters = unitCharactersFor(current.answer),
+                                showGlyph = false,
                                 mnemonicChoices = mnemonicChoices,
                                 onChoose = onChooseMnemonic,
                                 customs = customMnemonics,
                             )
                         }
-                        // The word's kanji, for reference (opt-in; compact in
-                        // this tight header; renders nothing when off/none).
-                        KanjiBadge(
-                            kanji = current.kanji.takeIf { kanjiHintsEnabled },
-                            reading = current.prompt,
-                            meaning = current.subtitle.orEmpty(),
-                            kanjiUsage = current.kanjiUsage,
-                            otherForms = current.otherKanjiForms,
-                            compact = true,
-                        )
+                        if (quiz.revealed) {
+                            AutoShrinkText(
+                                text = current.answer,
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontFamily = PrintFontFamily,
+                                ),
+                                minFontSize = 20.sp,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .padding(start = 8.dp),
+                            )
+                            if (mnemonicsEnabled) {
+                                MnemonicBadge(
+                                    unitCharacters = answerUnits,
+                                    iconOnly = true,
+                                    mnemonicChoices = mnemonicChoices,
+                                    onChoose = onChooseMnemonic,
+                                    customs = customMnemonics,
+                                )
+                            }
+                            // The word's kanji, for reference (opt-in; compact in
+                            // this tight header; renders nothing when off/none).
+                            KanjiBadge(
+                                kanji = current.kanji.takeIf { kanjiHintsEnabled },
+                                reading = current.prompt,
+                                meaning = current.subtitle.orEmpty(),
+                                kanjiUsage = current.kanjiUsage,
+                                otherForms = current.otherKanjiForms,
+                                compact = true,
+                            )
+                        }
                     }
                 }
-            }
-            // Always fills the header height so the Grid switch pins to the
-            // BOTTOM — right above the canvas's top-right corner. The
-            // stroke-order demo (shown only after Submit) sits at the TOP and
-            // claims the leftover height via weight(1f); before Submit an empty
-            // spacer holds that space so the switch stays put. The revealed
-            // answer glyph no longer lives here — it moved into the prompt's
-            // hint row on the left, so the reveal doesn't push this column
-            // taller.
-            Column(
-                modifier = Modifier.fillMaxHeight(),
-                horizontalAlignment = Alignment.End,
-            ) {
-                // The stroke-order demo: shows HOW the answer is written
-                // (order + direction), not just the finished shape, so a
-                // missed attempt teaches the fix. One kana → the single-
-                // character demo; a word → a per-kana strip. Auto-plays on
-                // reveal and can be replayed/slowed with its own controls.
-                if (quiz.revealed && hasStrokeDemo) {
-                    if (answerUnits.size == 1) {
-                        AnimatedStrokePreview(
-                            character = answerUnits[0],
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(top = 2.dp),
-                        )
-                    } else {
-                        WordStrokePreview(
-                            characters = answerUnits,
-                            modifier = Modifier
-                                .weight(1f)
-                                .width(132.dp)
-                                .padding(top = 2.dp),
-                        )
-                    }
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                // Always fills the header height so the Grid switch pins to the
+                // BOTTOM — right above the canvas's top-right corner. The
+                // stroke-order demo (shown only after Submit) sits at the TOP and
+                // claims the leftover height via weight(1f); before Submit an empty
+                // spacer holds that space so the switch stays put. The revealed
+                // answer glyph no longer lives here — it moved into the prompt's
+                // hint row on the left, so the reveal doesn't push this column
+                // taller.
+                Column(
+                    modifier = Modifier.fillMaxHeight(),
+                    horizontalAlignment = Alignment.End,
                 ) {
-                    Text(
-                        text = "Grid",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Switch(
-                        checked = quiz.showGrid,
-                        onCheckedChange = { onToggleGrid() },
-                    )
+                    // The stroke-order demo: shows HOW the answer is written
+                    // (order + direction), not just the finished shape, so a
+                    // missed attempt teaches the fix. One kana → the single-
+                    // character demo; a word → a per-kana strip. Auto-plays on
+                    // reveal and can be replayed/slowed with its own controls.
+                    if (quiz.revealed && hasStrokeDemo) {
+                        if (answerUnits.size == 1) {
+                            AnimatedStrokePreview(
+                                character = answerUnits[0],
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(top = 2.dp),
+                            )
+                        } else {
+                            WordStrokePreview(
+                                characters = answerUnits,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .width(132.dp)
+                                    .padding(top = 2.dp),
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "Grid",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Switch(
+                            checked = quiz.showGrid,
+                            onCheckedChange = { onToggleGrid() },
+                        )
+                    }
                 }
             }
+            // Drawn inside the header's bottom padding, so it takes no height.
+            StudyProgressBar(
+                number = quiz.index + 1,
+                total = quiz.items.size,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 4.dp),
+            )
         }
 
         Box(
@@ -1712,6 +1748,7 @@ private fun QuizRunning(
                         else -> onAdvance()
                     }
                 },
+                colors = mainActionColors(skip = !quiz.submitted && !hasInk),
                 contentPadding = compact,
                 modifier = Modifier.weight(1f),
             ) {
@@ -2108,14 +2145,11 @@ private fun ReadingSummaryRow(
 
 /**
  * Score-cutoff editor for the writing summary's "retake the ones that need
- * work" button: a numeric box flanked by −/+ steppers, with a 70 quick-pick
- * chip on the LEFT and a 90 on the RIGHT — the whole cluster horizontally
- * centered. Typing works the other way; a chip jumps straight to it. Clamps to
- * 1..99 (a whole number under a perfect 100) and snaps the box back. Wrapped in
- * a centered [FlowRow] so the chips flow onto a second (still-centered) line if
- * a large font scale makes the single line too wide for a narrow screen.
+ * work" button: a numeric box flanked by −/+ steppers, with the 70 and 90
+ * quick picks together on the row below, all centered. Clamps to 1..99 (a whole
+ * number under a perfect 100) and snaps the box back.
  */
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QuizScoreThresholdStepper(
     value: Int,
@@ -2127,22 +2161,12 @@ private fun QuizScoreThresholdStepper(
     LaunchedEffect(value) {
         if (text.toIntOrNull() != value) text = value.toString()
     }
-    FlowRow(
+    Column(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // 70 quick-pick on the left of the centered stepper.
-        FilterChip(
-            modifier = Modifier.align(Alignment.CenterVertically),
-            selected = value == 70,
-            onClick = { onValueChange(clamp(70)) },
-            label = { Text("70") },
-        )
-        // The − [value] + stepper stays one unbreakable unit so it never splits
-        // across a wrap.
         Row(
-            modifier = Modifier.align(Alignment.CenterVertically),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -2180,12 +2204,14 @@ private fun QuizScoreThresholdStepper(
                 Text(text = "+", style = MaterialTheme.typography.titleMedium)
             }
         }
-        // 90 quick-pick on the right of the centered stepper.
-        FilterChip(
-            modifier = Modifier.align(Alignment.CenterVertically),
-            selected = value == 90,
-            onClick = { onValueChange(clamp(90)) },
-            label = { Text("90") },
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(70, 90).forEach { pick ->
+                FilterChip(
+                    selected = value == pick,
+                    onClick = { onValueChange(pick) },
+                    label = { Text("$pick") },
+                )
+            }
+        }
     }
 }

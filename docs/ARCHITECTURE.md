@@ -55,7 +55,7 @@ config). Sets persist to two new additive Room tables (DB **v4**,
 `MIGRATION_3_4`) and can be launched into FREE practice or the "Quiz me!" mode;
 the same feature generalized the quiz to handle **words** as well as characters
 (`QuizItem` sealed interface, per-kana feedback) and re-sized the Library's
-Study-scope sheet (see §8-scoring below).
+Options sheet (see §8-scoring below).
 A 2026-07-09 **Reading/Writing split** then added a second top-level mode: the app now
 opens on a mode chooser (`AppMode {READING, WRITING}`, persisted `app_mode`;
 `PracticeUiState.appMode == null` ⇒ the opening screen), from which **Writing** is the
@@ -754,11 +754,11 @@ engine:
   first-class Library tab as of 2026-07-27** (`SetsTabContent`, a third tab beside
   Characters and Words — see §9's Library tabs note): script-scoped, driven by the shared
   top-bar search, with an inline header (count + persisted `SetSortMenu` + a "New"
-  `DropdownMenu` picking Character/Word set). It replaced the old Study-scope-sheet "Add
+  `DropdownMenu` picking Character/Word set). It replaced the old Options-sheet "Add
   practice set" / "See sets" buttons and the full-screen `SetsManagerContent` overlay. The
   selection mode used to build/edit a set (drag-to-range-select via `detectDragGestures` +
   edge auto-scroll through `LazyListState.scrollBy`) and its name dialog still live in
-  `LibraryScreen.kt`. The Study-scope sheet is `skipPartiallyExpanded = true` with its
+  `LibraryScreen.kt`. The Options sheet is `skipPartiallyExpanded = true` with its
   content `heightIn(max = 90% screen)` + `verticalScroll` (fit-content with a scroll
   fallback on short screens). Follow-up polish, all still in `LibraryScreen.kt`:
   `exitSelection()` now **always** returns to the Sets tab (save, cancel ✕, or Back
@@ -848,7 +848,7 @@ layer: the drawing pipeline, scoring, and practice-set machinery are untouched.
   `RomajiMatchTest`.
 
 - **Writing ghost is now always handwritten.** With the split, the old user-facing
-  **Printed / Handwritten** ghost toggle was removed and its Study-scope-sheet slot now
+  **Printed / Handwritten** ghost toggle was removed and its Options-sheet slot now
   holds the **Reading | Writing** mode toggle. Writing forces `CharacterForm.HANDWRITTEN`,
   so the ghost is always the KanjiVG stroke-derived glyph (not the font-rendered print
   form) throughout Writing mode.

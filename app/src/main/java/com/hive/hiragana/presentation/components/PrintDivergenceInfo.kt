@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hive.hiragana.R
 import com.hive.hiragana.domain.model.HiraganaCharacter
@@ -256,6 +257,7 @@ internal fun StrokesGlyph(
     viewBox: Float,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.onSurface,
+    strokeWidth: Dp = 3.dp,
 ) {
     val paths = remember(strokes) {
         strokes.mapNotNull { pathData ->
@@ -271,7 +273,7 @@ internal fun StrokesGlyph(
                     path = path,
                     color = color,
                     style = Stroke(
-                        width = 3.dp.toPx() / scale,
+                        width = strokeWidth.toPx() / scale,
                         cap = StrokeCap.Round,
                         join = StrokeJoin.Round,
                     ),

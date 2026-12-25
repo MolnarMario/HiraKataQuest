@@ -365,11 +365,11 @@ private fun PlaybackControls(
             )
         }
 
-        // Filled toggle so on/off reads at a glance: checked fills the
-        // button with the primary color, unchecked stays a neutral disc.
+        // Same on/off look as the panel's grid and guide toggles.
         FilledIconToggleButton(
             checked = primary.autoRepeat,
             onCheckedChange = { on -> engines.forEach { it.setAutoRepeat(on) } },
+            colors = quietToggleColors(),
             modifier = Modifier.size(ControlButtonSize),
         ) {
             val glyphColor = LocalContentColor.current

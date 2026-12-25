@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * One plain-language explainer for a kana concept a first-time learner meets in
- * the Study Scope sheet or on the opening screen: a short bold [title] and a
+ * the Options sheet or on the opening screen: a short bold [title] and a
  * one-paragraph [body]. Copy is UI-only (hardcoded, matching the app's
  * convention — only app_name lives in strings.xml).
  */
@@ -35,7 +35,7 @@ data class ConceptInfo(val title: String, val body: String)
 /**
  * The kana concepts the app never explained in-app. Beginners can open the
  * per-topic ones ([voiced] / [combined] / [extended]) from the ⓘ next to the
- * matching control in the Study-scope sheet. [overview] is the first-run
+ * matching control in the Options sheet. [overview] is the first-run
  * summary shown from the opening screen's "New to kana?" button; it is curated
  * (intro + hiragana + katakana + kanji + a pointer to the per-topic ⓘ) rather
  * than every entry. No em-dashes in copy (user style rule).
@@ -113,7 +113,7 @@ object KanaConcepts {
         title = "Voiced, combined and extended kana",
         body = "Beyond the basic sounds there are voiced, combined, and extended " +
             "kana for extra and foreign sounds. You can switch these on in the " +
-            "Study scope menu whenever you are ready, and each one has its own ⓘ " +
+            "Options menu whenever you are ready, and each one has its own ⓘ " +
             "there that explains what it is.",
     )
 
@@ -121,7 +121,7 @@ object KanaConcepts {
      * The curated first-run overview (opening screen): intro, the two kana, a
      * note on kanji, and a pointer to the per-topic ⓘ for the advanced groups
      * (voiced / combined / extended are NOT expanded here — they live behind
-     * their own ⓘ in the Study-scope sheet).
+     * their own ⓘ in the Options sheet).
      */
     val overview = listOf(intro, hiragana, katakana, kanji, more)
 }
