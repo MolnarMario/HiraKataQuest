@@ -21,6 +21,8 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButtonColors
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -174,7 +176,8 @@ fun CharacterGuidePanel(
                         }
                     }
                     if (positionLabel != null) {
-                        Text(
+                        // One line: a second would come out of the glyph's height.
+                        AutoShrinkText(
                             text = positionLabel,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -439,6 +442,7 @@ private fun PanelControlsRow(
             FilledIconToggleButton(
                 checked = isGridEnabled,
                 onCheckedChange = { onToggleGrid() },
+                colors = quietToggleColors(),
                 modifier = Modifier
                     .width(ToggleWidth)
                     .height(ControlHeight),
@@ -463,6 +467,7 @@ private fun PanelControlsRow(
             FilledIconToggleButton(
                 checked = isGhostEnabled,
                 onCheckedChange = { onToggleGhost() },
+                colors = quietToggleColors(),
                 modifier = Modifier
                     .width(ToggleWidth)
                     .height(ControlHeight),
@@ -533,3 +538,17 @@ private fun meaningLine(
         }
     }
 }
+
+/**
+ * On = the gray selected look of the app's segmented buttons, off = plain.
+ * Solid red is for the main action, not for a display toggle that is
+ * usually on.
+ */
+@Composable
+internal fun quietToggleColors(): IconToggleButtonColors =
+    IconButtonDefaults.filledIconToggleButtonColors(
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+        checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    )

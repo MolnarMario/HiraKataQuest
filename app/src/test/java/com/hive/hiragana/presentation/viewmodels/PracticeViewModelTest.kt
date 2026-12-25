@@ -336,7 +336,7 @@ class PracticeViewModelTest {
         val vm = buildViewModel(settings = settings)
         advanceUntilIdle()
 
-        assertEquals(0xFFEFE7DA.toInt(), vm.uiState.value.brushInkColorDark)
+        assertEquals(0xFFE9EAEC.toInt(), vm.uiState.value.brushInkColorDark)
         val clearKey = vm.uiState.value.canvasClearKey
         vm.setBrushInkColorDark(0xFF112233.toInt())
 
@@ -1290,6 +1290,22 @@ class PracticeViewModelTest {
         assertEquals("うえ", vm.uiState.value.freeWord?.kana)
     }
 
+    /** The position line says "not scored" exactly on the sheets that never score. */
+    @Test
+    fun `position label says when a sheet is not scored`() = runTest(dispatcher) {
+        val vm = buildViewModel()
+        advanceUntilIdle()
+        vm.practiceCharacter(deck().first())
+        assertEquals("character 1 of 2", vm.uiState.value.practicePositionLabel)
+
+        vm.setPracticeLayout(PracticeLayout.entries.first { it != PracticeLayout.SINGLE })
+        assertEquals("character 1 of 2 · not scored", vm.uiState.value.practicePositionLabel)
+
+        vm.setPracticeLayout(PracticeLayout.SINGLE)
+        vm.setScoringMode(ScoringMode.OFF)
+        assertEquals("character 1 of 2 · not scored", vm.uiState.value.practicePositionLabel)
+    }
+
     /**
      * Changing the scoring mode must clear the per-kana word chips too — the
      * "reset wherever lastScore is" invariant. Regression for a round-2 review
@@ -1470,7 +1486,7 @@ class PracticeViewModelTest {
         // seeding tests set it explicitly.
         var seededDefaults = true
         private var brushInkColor = 0xFF20222E.toInt()
-        private var brushInkColorDark = 0xFFEFE7DA.toInt()
+        private var brushInkColorDark = 0xFFE9EAEC.toInt()
         private var appearance = AppearanceMode.LIGHT
         private var brushEffect = BrushEffect.BRUSH
         private var autoNarrate = false

@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import com.hive.hiragana.presentation.components.StudyProgressBar
 import com.hive.hiragana.presentation.theme.LocalKanaColors
 import com.hive.hiragana.presentation.theme.correctColor
 import com.hive.hiragana.presentation.theme.practiceMissColor
@@ -302,9 +303,10 @@ fun ReadingFlashcardScreen(
         // (card shrinks, field + button stay just above the keys), no panning.
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
+                // The progress bar below stands in for the bottom padding.
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                    .padding(start = 8.dp, end = 16.dp, top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onClose) {
@@ -339,6 +341,8 @@ fun ReadingFlashcardScreen(
                     )
                 }
             }
+
+            StudyProgressBar(number = state.index + 1, total = state.cards.size)
 
             // Two EQUAL study methods, so a segmented control — not an on/off
             // switch, which would frame one as the default and the other as an

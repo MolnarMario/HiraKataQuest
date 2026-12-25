@@ -359,8 +359,8 @@ data class PracticeUiState(
     val brushInkColor: Int = 0xFF20222E.toInt(),
     // Brush ink color for the DARK appearance (persisted; purely visual — the
     // dark twin of brushInkColor). PracticeScreen resolves which one is active
-    // off LocalKanaColors.current.isDark. Default InkChalk (a warm off-white).
-    val brushInkColorDark: Int = 0xFFEFE7DA.toInt(),
+    // off LocalKanaColors.current.isDark. Default InkChalk (a cool off-white).
+    val brushInkColorDark: Int = 0xFFE9EAEC.toInt(),
     // The artistic brush effect strokes are drawn with (persisted; default
     // BRUSH = the original ribbon). Purely visual — feeds TracingCanvas.brushEffect,
     // never affects the raw points the scorer reads.
@@ -465,8 +465,19 @@ data class PracticeUiState(
      * practice — the item's 1-based position in the active script's ordered
      * deck (characters) or word list, and that list's size. Null outside FREE
      * or when the item isn't in the current scope (so nothing misleading shows).
+     * A sheet that won't be scored says so ("character 12 of 73 · not scored").
      */
     val practicePositionLabel: String?
+        get() = practicePosition?.let { if (isScoredSheet) it else "$it · not scored" }
+
+    /**
+     * Whether the free-practice sheet leads to a score: scoring is on and the
+     * item is written once. The multi-copy sheets are repetition worksheets.
+     */
+    val isScoredSheet: Boolean
+        get() = scoringMode != ScoringMode.OFF && practiceLayout == PracticeLayout.SINGLE
+
+    private val practicePosition: String?
         get() {
             if (phase != SessionPhase.FREE) return null
             freeWord?.let { word ->
@@ -1430,7 +1441,7 @@ class PracticeViewModel(
     }
 
     /**
-     * Auto-narration toggle (Study-scope sheet, Writing only). When on, the
+     * Auto-narration toggle (Options sheet, Writing only). When on, the
      * device TTS speaks each newly shown character/word the instant it appears —
      * in free practice AND the writing quiz — so the learner hears the reading
      * without tapping the speaker. Persisted. Reading never narrates (hearing
@@ -1445,7 +1456,7 @@ class PracticeViewModel(
     }
 
     /**
-     * Appearance selector (Study-scope sheet, both modes): System / Light /
+     * Appearance selector (Options sheet, both modes): System / Light /
      * Dark. Persisted + published; MainActivity resolves it to the theme.
      * NO canvasClearKey bump / withClearedSheet — a theme flip recolors the
      * sheet but never moves the strips or the grid, so committed ink stays
@@ -1458,7 +1469,7 @@ class PracticeViewModel(
     }
 
     /**
-     * Reading answer read-aloud toggle (Study-scope sheet, Reading only). When
+     * Reading answer read-aloud toggle (Options sheet, Reading only). When
      * on (the default), the device TTS speaks the character/word once its
      * answer is revealed — after a flashcard Check or choice tap, and after a
      * reading-quiz answer — so the learner hears the reading they just
@@ -1485,7 +1496,7 @@ class PracticeViewModel(
     }
 
     /**
-     * Memory-hints (mnemonics) toggle (Study-scope sheet, both modes). When
+     * Memory-hints (mnemonics) toggle (Options sheet, both modes). When
      * on, the "How to remember" chip and the quiz/flashcard Hint buttons show
      * wherever a kana has a mnemonic. Persisted; display-only for scoring.
      * The chip lives in the paper card's reserved footer strip, so toggling

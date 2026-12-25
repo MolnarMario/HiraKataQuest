@@ -238,6 +238,8 @@ fun PracticeScreen(
                     // a saved set) so the count presets, the "All" label, and
                     // the stepper match the pool startQuiz will build.
                     deckSize = uiState.quizSourceSize(uiState.quiz?.selectedSetId),
+                    activeScript = uiState.activeScript,
+                    scopeSize = uiState.quizSourceSize(null),
                     // Scope the "Practice from" dropdown to the active script so it
                     // matches the Library's Sets tab (a set is built in one writing
                     // system); otherwise Katakana sets leak into a Hiragana quiz.
@@ -529,8 +531,7 @@ private fun PracticeContent(
             // "see the kanji" chip (opt-in via the Kanji-reference toggle; never
             // applies to single-character practice).
             val hasKanji = uiState.kanjiHintsEnabled && activeWord?.kanji != null
-            val scoredSheet = uiState.scoringMode != ScoringMode.OFF &&
-                uiState.practiceLayout == PracticeLayout.SINGLE
+            val scoredSheet = uiState.isScoredSheet
             TracingCanvas(
                 canvasState = canvasState,
                 characters = uiState.canvasGlyphs,
@@ -661,7 +662,7 @@ private fun PracticeContent(
             // is a 1×1-only feature, so only the SINGLE layout keeps the
             // Submit two-step.
             repetitionMode = uiState.practiceLayout != PracticeLayout.SINGLE,
-            // Scoring Off (Study Scope → "Score my writing" = Off) drops
+            // Scoring Off (Options → "Score my writing" = Off) drops
             // the Submit/score step, leaving just Undo · Clear · Next.
             scoringEnabled = uiState.scoringMode != ScoringMode.OFF,
             canUndo = canvasState.canUndo,

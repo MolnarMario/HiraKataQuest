@@ -133,7 +133,7 @@ interface SettingsRepository {
      * The brush ink color used while the DARK appearance is active, as a
      * packed ARGB Int — the dark twin of [getBrushInkColor]. Kept separate
      * because a charcoal ink chosen for the white paper vanishes on the dark
-     * sheet. Purely visual. Default is the warm chalk `InkChalk`.
+     * sheet. Purely visual. Default is `InkChalk`, a cool off-white.
      */
     fun getBrushInkColorDark(): Int
 
@@ -247,7 +247,7 @@ interface SettingsRepository {
     /**
      * The chosen light/dark appearance ([AppearanceMode]). Default
      * [AppearanceMode.LIGHT] so existing installs are unchanged until the
-     * learner opts in from the Study-scope sheet. App-controlled — the
+     * learner opts in from the Options sheet. App-controlled — the
      * platform never force-darkens (see res/values/themes.xml).
      */
     fun getAppearance(): AppearanceMode
