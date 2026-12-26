@@ -49,8 +49,8 @@ val WordCoachingMinHeight: Dp = 56.dp
  * One compact chip per kana of a submitted word, in the order of the squares
  * below: the glyph and its score, tinted on the red→green
  * [scoreSpectrumColor] spectrum. A kana that got no score (nothing written in
- * its square) shows "–" on a neutral chip, so the chips keep lining up with
- * the squares.
+ * its square) shows "–" on a neutral chip, so the chips keep the order of
+ * the squares, which wrap onto more rows for a long word.
  *
  * The chips share the width equally, and their text shrinks to its chip, so
  * even よろしくおねがいします (11 kana) stays on one row at 360dp. What to

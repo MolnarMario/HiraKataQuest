@@ -58,6 +58,9 @@ private const val KANJIVG_VIEWBOX = 109f
 /** Gap between adjacent word cells within one copy of the glyph row. */
 private val CellGap = 10.dp
 
+/** [CellGap] on a repetition sheet of long words, so a copy's wrapped lines stay together. */
+private val TightCellGap = 6.dp
+
 /** Gap between repetition slots — wider than [CellGap] so each copy of a word reads as a group. */
 private val SlotGap = 18.dp
 
@@ -67,13 +70,14 @@ private val NotesGap = 10.dp
 /** Where the writing squares sit on the canvas, in px. */
 private data class PlacedSheet(
     val cellCount: Int,
-    val cellGap: Float,
     val slotGap: Float,
     val grid: SheetGrid,
     val left: Float,
     val top: Float,
 ) {
-    /** Width of one copy of the glyph row. */
+    private val cellGap = grid.cellGap
+
+    /** Cells on one line of a copy. */
     val across = minOf(grid.cellsPerLine, cellCount)
     val slotWidth = grid.side * across + cellGap * (across - 1)
     val slotHeight = grid.side * grid.lines + cellGap * (grid.lines - 1)
@@ -93,6 +97,7 @@ private fun Density.placeSheet(
     glyphCount: Int,
     headerHeight: Dp,
     notesMinHeight: Dp,
+    scoredReserve: Dp,
 ): PlacedSheet {
     val cellCount = glyphCount.coerceAtLeast(1)
     val margin = 16.dp.toPx()
@@ -103,17 +108,18 @@ private fun Density.placeSheet(
         cellCount = cellCount,
         availWidth = size.width - margin,
         availHeight = (size.height - margin - notesMinHeight.toPx()).coerceAtLeast(1f),
+        singleHeight = (size.height - margin - notesMinHeight.toPx() - scoredReserve.toPx()).coerceAtLeast(1f),
         cellGap = cellGap,
+        tightCellGap = minOf(cellGap, TightCellGap.toPx()),
         slotGap = slotGap,
         cellFloor = 40.dp.toPx(),
     )
     val across = minOf(grid.cellsPerLine, cellCount)
-    val slotContentWidth = grid.side * across + cellGap * (across - 1)
+    val slotContentWidth = grid.side * across + grid.cellGap * (across - 1)
     val gridWidth = slotContentWidth * grid.cols + slotGap * (grid.cols - 1)
-    val gridHeight = (grid.side * grid.lines + cellGap * (grid.lines - 1)) * grid.rows + slotGap * (grid.rows - 1)
+    val gridHeight = (grid.side * grid.lines + grid.cellGap * (grid.lines - 1)) * grid.rows + slotGap * (grid.rows - 1)
     return PlacedSheet(
         cellCount = cellCount,
-        cellGap = cellGap,
         slotGap = slotGap,
         grid = grid,
         left = (size.width - gridWidth) / 2f,
@@ -128,10 +134,11 @@ private fun Density.placeSheet(
 /**
  * The main drawing surface. Renders, in order:
  *   1. one 2x2 practice grid per glyph (a single square for a lone
- *      character; a horizontal row of smaller cells for a whole word) —
- *      XL ([PracticeLayout.SINGLE]) draws exactly one copy; the L/M/S
- *      repetition sizes come from [planSheetGrid]'s chain, which guarantees
- *      each step down has visibly smaller cells AND strictly more copies,
+ *      character; a row of smaller cells for a whole word, wrapped onto
+ *      several rows when it is long) — XL ([PracticeLayout.SINGLE]) draws
+ *      exactly one copy; the L/M/S repetition sizes come from
+ *      [planSheetGrid], where each step down has visibly smaller cells AND
+ *      strictly more copies,
  *      filling the sheet with complete rows — so the learner can trace the
  *      same character/word several times on one sheet with no dead corner
  *   2. the light-grey ghost glyph centred in each cell
@@ -184,6 +191,9 @@ fun TracingCanvas(
     // constant height: nothing may move once there is ink.
     notesMinHeight: Dp = 0.dp,
     notes: (@Composable () -> Unit)? = null,
+    // On an L/M/S sheet: the height the XL sheet gives up to its feedback
+    // strips, so the three sizes are planned against the real XL squares.
+    scoredReserve: Dp = 0.dp,
     // Reserved strip BELOW the writing area (the "Looks different in print"
     // chip / the word-average pill). Same constant-height rule as [header]:
     // the writing square sizes itself around both strips, so footer content
@@ -255,10 +265,10 @@ fun TracingCanvas(
                 .fillMaxWidth(),
         ) {
         val density = LocalDensity.current
-        val sheet = remember(density, constraints, layout, characters.size, headerHeight, notesMinHeight) {
+        val sheet = remember(density, constraints, layout, characters.size, headerHeight, notesMinHeight, scoredReserve) {
             with(density) {
                 val size = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-                placeSheet(size, layout, characters.size, headerHeight, notesMinHeight)
+                placeSheet(size, layout, characters.size, headerHeight, notesMinHeight, scoredReserve)
             }
         }
         val inkBounds = sheet.cells

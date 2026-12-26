@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
@@ -34,6 +35,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import com.hive.hiragana.drawing.canvas.ONE_LINE_MAX
 import com.hive.hiragana.domain.model.HiraganaCharacter
 import com.hive.hiragana.drawing.canvas.COMPOSITE_BASE_SCALE
 import com.hive.hiragana.drawing.animation.PlaybackState
@@ -45,6 +48,9 @@ import kotlin.math.sin
 
 /** Visual size of each control button; kept small so four fit in the 25% guide panel. */
 private val ControlButtonSize = 32.dp
+
+/** Most rows a long word's demos wrap onto. */
+private const val MAX_DEMO_ROWS = 3
 
 /** Pen-tip dot radius as a fraction of the canvas edge (viewBox-independent). */
 private const val PenDotRadiusFraction = 0.05f
@@ -150,13 +156,18 @@ fun AnimatedStrokePreview(
  * same controls a single character gets, §user request). Units without timed
  * data fall back to the static numbered [StrokeOrderDiagram]. Every kana square
  * is sized to fit the whole word across the strip's width, so a long word shows
- * all its demos at once rather than clipping the trailing kana.
+ * all its demos at once rather than clipping the trailing kana. A word too long
+ * for one line of the writing sheet ([ONE_LINE_MAX]) may wrap here too, onto
+ * however many rows give the biggest demos.
  */
 @Composable
 fun WordStrokePreview(
     characters: List<HiraganaCharacter>,
     modifier: Modifier = Modifier,
     autoPlay: Boolean = true,
+    // Shown at the start of the controls row; the controls then move to its end
+    // and the demos line up with this content's left edge.
+    besideControls: (@Composable RowScope.() -> Unit)? = null,
 ) {
     // One engine per kana that has timed data (null = static-diagram fallback,
     // e.g. the long-vowel mark ー). Keyed on the word so switching words rebuilds.
@@ -184,7 +195,7 @@ fun WordStrokePreview(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentAlignment = Alignment.Center,
+            contentAlignment = if (besideControls != null) Alignment.CenterStart else Alignment.Center,
         ) {
             // Size every kana box to the largest that fits ALL units across the
             // available width (never taller than the strip), so a 3+ kana word
@@ -205,32 +216,57 @@ fun WordStrokePreview(
             val weights = characters.map {
                 if (it.character.length > 1) COMPOSITE_BOX_WEIGHT else 1f
             }
-            val maxWeight = weights.max()
-            val totalWeight = weights.sum()
-            val unit = minOf(maxHeight / maxWeight, (maxWidth - gap * (n - 1)) / totalWeight)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
+            // Kana box size with the word on this many rows (largest wins).
+            fun unitFor(rows: List<List<Int>>): Dp = minOf(
+                (maxHeight - gap * (rows.size - 1)) / rows.sumOf { row -> row.maxOf { weights[it] }.toDouble() }.toFloat(),
+                rows.minOf { row ->
+                    (maxWidth - gap * (row.size - 1)) / row.sumOf { weights[it].toDouble() }.toFloat()
+                },
+            )
+            val rowOptions = (1..if (n > ONE_LINE_MAX) MAX_DEMO_ROWS else 1).map { count ->
+                characters.indices.chunked((n + count - 1) / count)
+            }
+            val rows = rowOptions.maxBy { unitFor(it) }
+            val unit = unitFor(rows).coerceAtLeast(0.dp)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(gap, Alignment.CenterVertically),
+                horizontalAlignment = if (besideControls != null) Alignment.Start else Alignment.CenterHorizontally,
             ) {
-                characters.forEachIndexed { index, character ->
-                    val engine = engines[index]
-                    val box = unit * weights[index]
-                    if (engine != null) {
-                        StrokeCanvas(
-                            engine = engine,
-                            character = character,
-                            modifier = Modifier.size(box),
-                        )
-                    } else {
-                        StrokeOrderDiagram(
-                            character = character,
-                            modifier = Modifier.size(box),
-                        )
+                rows.forEach { row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        row.forEach { index ->
+                            val character = characters[index]
+                            val engine = engines[index]
+                            val box = unit * weights[index]
+                            if (engine != null) {
+                                StrokeCanvas(
+                                    engine = engine,
+                                    character = character,
+                                    modifier = Modifier.size(box),
+                                )
+                            } else {
+                                StrokeOrderDiagram(
+                                    character = character,
+                                    modifier = Modifier.size(box),
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
-        if (active.isNotEmpty()) {
+        if (besideControls != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                besideControls()
+                PlaybackControls(engines = active)
+            }
+        } else if (active.isNotEmpty()) {
             PlaybackControls(engines = active)
         }
     }
