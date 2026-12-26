@@ -252,7 +252,10 @@ fun PracticeScreen(
                 // Home: pick a track. Back here falls through to the system (exit).
                 OpeningScreen(
                     onPick = viewModel::setAppMode,
-                    handwrittenSpecimen = uiState.characters.firstOrNull { it.character == "き" },
+                    activeScript = uiState.activeScript,
+                    handwrittenSpecimen = openingSpecimen(uiState.activeScript).let { kana ->
+                        uiState.characters.firstOrNull { it.character == kana }
+                    },
                     beginnerMode = uiState.beginnerMode,
                     onSetBeginnerMode = viewModel::setBeginnerMode,
                 )
