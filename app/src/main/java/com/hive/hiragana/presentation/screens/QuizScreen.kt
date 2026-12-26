@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -84,6 +82,7 @@ import com.hive.hiragana.domain.scoring.ScoringMode
 import com.hive.hiragana.domain.scoring.WordUnitScore
 import com.hive.hiragana.drawing.canvas.BrushEffect
 import com.hive.hiragana.drawing.canvas.CanvasState
+import com.hive.hiragana.drawing.canvas.ONE_LINE_MAX
 import com.hive.hiragana.presentation.components.AnimatedStrokePreview
 import com.hive.hiragana.presentation.components.AnnounceVerdict
 import com.hive.hiragana.presentation.components.AutoShrinkText
@@ -98,6 +97,7 @@ import com.hive.hiragana.presentation.components.MultipleChoiceRowHeight
 import com.hive.hiragana.presentation.components.PrintDivergenceBadge
 import com.hive.hiragana.presentation.components.PrintFontFamily
 import com.hive.hiragana.presentation.components.PronunciationButton
+import com.hive.hiragana.presentation.components.ReadingReveal
 import com.hive.hiragana.presentation.components.ScoreFeedbackCard
 import com.hive.hiragana.presentation.components.SettingsSwitchRow
 import com.hive.hiragana.presentation.components.SpecialKanaBadge
@@ -113,6 +113,7 @@ import com.hive.hiragana.presentation.components.confirmHaptic
 import com.hive.hiragana.presentation.components.fontScaleFraction
 import com.hive.hiragana.presentation.components.mainActionColors
 import com.hive.hiragana.presentation.components.rejectHaptic
+import com.hive.hiragana.presentation.components.rememberRevealStacks
 import com.hive.hiragana.presentation.components.rememberWordChipStripHeight
 import com.hive.hiragana.presentation.components.toNonScalingSp
 import com.hive.hiragana.presentation.theme.LocalKanaColors
@@ -1180,7 +1181,6 @@ private fun readingOptions(correct: String, pool: List<String>, seed: Int): List
  * icon-only when a divergence/special badge is also present) so the reveal stays
  * within the reserve.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReadingRevealContent(
     item: com.hive.hiragana.presentation.viewmodels.QuizItem,
@@ -1200,7 +1200,6 @@ private fun ReadingRevealContent(
     val allOk = romajiOk && (meaningOk != false)
     val hasDivergence = unitCharacters.any { PrintDivergence.noteFor(it.character) != null }
     val hasSpecial = unitCharacters.any { SpecialKana.noteFor(it.character) != null }
-    val hasAudio = !SpecialKana.isSilentMark(item.answer)
 
     // The streak encouragement IS the headline (a green tier line when correct,
     // a gentle red streak-broken line when wrong), falling back to the plain
@@ -1213,41 +1212,19 @@ private fun ReadingRevealContent(
         style = MaterialTheme.typography.titleMedium,
         color = if (allOk) correctColor(LocalKanaColors.current.isDark) else MaterialTheme.colorScheme.error,
     )
-    // Reading · audio · meaning on one line, each an unbreakable child so a
-    // squeezed part wraps whole to the next line rather than shredding. When
-    // meaning was tested, each part carries a ✓/✗ so the missed step is clear.
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+    // Reading · audio · meaning on one line, or stacked when they can't fit.
+    // When meaning was tested, each part carries a ✓/✗ so the missed step is
+    // clear. readingLabel gives a lone mark its role, not its placeholder romaji.
+    val reading = SpecialKana.readingLabel(item.answer) ?: item.prompt
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        ReadingReveal(
+            reading = reading,
+            meaning = item.subtitle,
+            stacked = rememberRevealStacks(reading, item.subtitle, needMeaning, maxWidth),
+            readingMark = if (needMeaning) ({ ReadingResultMark(romajiOk) }) else null,
+            meaningMark = if (needMeaning) ({ ReadingResultMark(meaningOk == true) }) else null,
         ) {
-            if (needMeaning) ReadingResultMark(romajiOk)
-            // readingLabel gives a lone mark its role, not its placeholder romaji.
-            Text(
-                text = SpecialKana.readingLabel(item.answer) ?: item.prompt,
-                style = MaterialTheme.typography.headlineSmall,
-            )
-            if (hasAudio) {
-                PronunciationButton(glyph = item.answer, status = ttsStatus, onSpeak = onSpeak)
-            }
-        }
-        item.subtitle?.let { meaning ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-            ) {
-                if (needMeaning) ReadingResultMark(meaningOk == true)
-                Text(
-                    text = if (needMeaning) meaning else "·  $meaning",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
+            PronunciationButton(glyph = item.answer, status = ttsStatus, onSpeak = onSpeak)
         }
     }
     // All three badges share ONE row so the reveal stays compact. The quiz
@@ -1487,12 +1464,12 @@ private fun QuizRunning(
                         QuizTimerChip(quiz)
                     }
                     // The prompt is the item under test, so it shrinks (floor
-                    // 20sp) rather than ellipsizing — a long word's romaji must
+                    // 12sp) rather than ellipsizing — a long word's romaji must
                     // stay fully readable at any font scale.
                     AutoShrinkText(
                         text = current.recallPrompt,
                         style = MaterialTheme.typography.displaySmall,
-                        minFontSize = 20.sp,
+                        minFontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     // Meaning hint for words (helps recall the whole word).
@@ -1534,7 +1511,9 @@ private fun QuizRunning(
                                 style = MaterialTheme.typography.headlineMedium.copy(
                                     fontFamily = PrintFontFamily,
                                 ),
-                                minFontSize = 20.sp,
+                                minFontSize = 12.sp,
+                                // A long word reads better broken than tiny.
+                                maxLines = if (current.glyphs.size > ONE_LINE_MAX) 2 else 1,
                                 color = MaterialTheme.colorScheme.onBackground,
                                 modifier = Modifier
                                     .weight(1f, fill = false)

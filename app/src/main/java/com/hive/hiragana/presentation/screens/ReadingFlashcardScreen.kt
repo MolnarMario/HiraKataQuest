@@ -2,48 +2,38 @@ package com.hive.hiragana.presentation.screens
 
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Create
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.intl.LocaleList
-import com.hive.hiragana.presentation.components.AnnounceVerdict
-import com.hive.hiragana.presentation.components.StudyProgressBar
-import com.hive.hiragana.presentation.components.confirmHaptic
-import com.hive.hiragana.presentation.components.rejectHaptic
-import com.hive.hiragana.presentation.theme.LocalKanaColors
-import com.hive.hiragana.presentation.theme.correctColor
-import com.hive.hiragana.presentation.theme.practiceMissColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,9 +52,13 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -76,26 +70,31 @@ import com.hive.hiragana.domain.model.MeaningMatch
 import com.hive.hiragana.domain.model.PrintDivergence
 import com.hive.hiragana.domain.model.RomajiMatch
 import com.hive.hiragana.domain.model.SpecialKana
+import com.hive.hiragana.presentation.components.AnnounceVerdict
+import com.hive.hiragana.presentation.components.AutoShrinkText
 import com.hive.hiragana.presentation.components.ChoiceRow
 import com.hive.hiragana.presentation.components.CustomMnemonicStore
 import com.hive.hiragana.presentation.components.KanjiBadge
+import com.hive.hiragana.presentation.components.MissedChoice
 import com.hive.hiragana.presentation.components.MnemonicBadge
 import com.hive.hiragana.presentation.components.MnemonicHintButton
 import com.hive.hiragana.presentation.components.MultipleChoiceOptionsGrid
 import com.hive.hiragana.presentation.components.MultipleChoiceRowHeight
-import com.hive.hiragana.presentation.components.MissedChoice
-import com.hive.hiragana.presentation.components.SpentOptionRows
 import com.hive.hiragana.presentation.components.PrintDivergenceBadge
 import com.hive.hiragana.presentation.components.PronunciationButton
+import com.hive.hiragana.presentation.components.ReadingReveal
 import com.hive.hiragana.presentation.components.SpecialKanaBadge
+import com.hive.hiragana.presentation.components.SpentOptionRows
+import com.hive.hiragana.presentation.components.StudyProgressBar
+import com.hive.hiragana.presentation.components.confirmHaptic
+import com.hive.hiragana.presentation.components.rejectHaptic
+import com.hive.hiragana.presentation.components.rememberRevealStacks
+import com.hive.hiragana.presentation.components.toNonScalingSp
+import com.hive.hiragana.presentation.theme.LocalKanaColors
+import com.hive.hiragana.presentation.theme.correctColor
+import com.hive.hiragana.presentation.theme.practiceMissColor
 import com.hive.hiragana.presentation.viewmodels.ReadingFlashcardState
 import kotlin.random.Random
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.material3.LocalTextStyle
-import com.hive.hiragana.presentation.components.AutoShrinkText
-import com.hive.hiragana.presentation.components.toNonScalingSp
 
 // The reveal region's FIXED reserved height. It is reserved in every state
 // (blank/Hint before answering, the result after) and the glyph takes the
@@ -112,6 +111,10 @@ import com.hive.hiragana.presentation.components.toNonScalingSp
 // jump. Under-sizing this reserve is what clipped the mnemonic chip on device
 // (2026-07-26); the verticalScroll on the reveal is only an extreme-font safety.
 private val RevealReserve = 132.dp
+
+/** Space beside the card, and inside it beside its content. */
+private val CardSideGap = 24.dp
+private val CardInnerSide = 20.dp
 
 /**
  * [RevealReserve] grown by however much the reveal's three text rows grow at
@@ -404,10 +407,18 @@ fun ReadingFlashcardScreen(
                     avail >= 240.dp -> 10.dp
                     else -> 8.dp
                 }
+                // A lone mark reveals its role, not its placeholder romaji.
+                val revealReading = SpecialKana.readingLabel(card.glyph) ?: card.romaji
+                val stacks = rememberRevealStacks(
+                    reading = revealReading,
+                    meaning = card.meaning,
+                    marked = needMeaning,
+                    width = maxWidth - CardSideGap * 2 - CardInnerSide * 2,
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 24.dp, vertical = vPad),
+                        .padding(horizontal = CardSideGap, vertical = vPad),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Card(
@@ -418,7 +429,7 @@ fun ReadingFlashcardScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 20.dp, vertical = CardInnerPad),
+                                .padding(horizontal = CardInnerSide, vertical = CardInnerPad),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             // The glyph takes the LEFTOVER above the reveal's fixed
@@ -459,7 +470,11 @@ fun ReadingFlashcardScreen(
                                     .height(revealReserve)
                                     .verticalScroll(rememberScrollState()),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(gap, Alignment.Bottom),
+                                verticalArrangement = Arrangement.spacedBy(
+                                    // A stacked reveal is taller; tighter gaps keep it in the reserve.
+                                    if (state.revealed && stacks) gap / 2 else gap,
+                                    Alignment.Bottom,
+                                ),
                             ) {
                                 if (state.revealed) {
                                 val verdict = state.streakMessage
@@ -479,65 +494,30 @@ fun ReadingFlashcardScreen(
                                         practiceMissColor(LocalKanaColors.current.isDark)
                                     },
                                 )
-                                // Reading · audio · meaning on ONE line; wraps only if
-                                // it truly can't fit (responsive on narrow screens).
-                                // When meaning was tested, each part carries a ✓/✗ so
-                                // the learner sees which step they missed.
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(
-                                        8.dp,
-                                        Alignment.CenterHorizontally,
-                                    ),
-                                    verticalArrangement = Arrangement.Center,
+                                // Reading · audio · meaning on ONE line, or stacked
+                                // when they can't fit. When meaning was tested,
+                                // each part carries a ✓/✗ so the learner sees
+                                // which step they missed.
+                                ReadingReveal(
+                                    reading = revealReading,
+                                    meaning = card.meaning,
+                                    stacked = stacks,
+                                    readingMark = if (needMeaning) {
+                                        { ResultMark(readingOk == true) }
+                                    } else {
+                                        null
+                                    },
+                                    meaningMark = if (needMeaning) {
+                                        { ResultMark(meaningOk == true) }
+                                    } else {
+                                        null
+                                    },
                                 ) {
-                                    // Romaji + speaker are ONE unbreakable child:
-                                    // FlowRow measures each child against the
-                                    // REMAINING line width, and a squeezed Text
-                                    // wraps internally every couple of characters
-                                    // (the mangled reveal seen on device) instead
-                                    // of moving to the next line whole.
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        if (needMeaning) ResultMark(readingOk == true)
-                                        Text(
-                                            // A lone mark reveals its role, not
-                                            // its placeholder romaji.
-                                            text = SpecialKana.readingLabel(card.glyph)
-                                                ?: card.romaji,
-                                            style = MaterialTheme.typography.headlineSmall,
-                                        )
-                                        PronunciationButton(
-                                            glyph = card.glyph,
-                                            status = ttsStatus,
-                                            onSpeak = onSpeak,
-                                        )
-                                    }
-                                    card.meaning?.let { meaning ->
-                                        // One unbreakable child so FlowRow moves
-                                        // the whole meaning to the next line if it
-                                        // doesn't fit (rather than wrapping it
-                                        // mid-word); content centered so it sits
-                                        // under the middle of the card, not
-                                        // left-shifted by any reserved width.
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(
-                                                4.dp,
-                                                Alignment.CenterHorizontally,
-                                            ),
-                                        ) {
-                                            if (needMeaning) ResultMark(meaningOk == true)
-                                            Text(
-                                                text = if (needMeaning) meaning else "·  $meaning",
-                                                style = MaterialTheme.typography.headlineSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                textAlign = TextAlign.Center,
-                                            )
-                                        }
-                                    }
+                                    PronunciationButton(
+                                        glyph = card.glyph,
+                                        status = ttsStatus,
+                                        onSpeak = onSpeak,
+                                    )
                                 }
                                 // Both badges share ONE row so the reveal stays 3
                                 // rows (see RevealReserve). The divergence warning

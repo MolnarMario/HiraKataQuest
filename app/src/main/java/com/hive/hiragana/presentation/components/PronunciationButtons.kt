@@ -55,7 +55,7 @@ fun PronunciationButton(
                 VoiceStatus.NEEDS_DOWNLOAD, VoiceStatus.UNAVAILABLE -> installVoiceData(context)
             }
         },
-        modifier = modifier.size(ButtonSize),
+        modifier = modifier.size(PronunciationButtonSize),
     ) {
         val color = LocalContentColor.current
         Canvas(
@@ -94,7 +94,7 @@ private fun installVoiceData(context: Context) {
 
 // Sized to match the stroke-order playback controls (a 24dp glyph in a 32dp
 // button, same as their play button) so the two icon rows read as a set.
-private val ButtonSize = 32.dp
+internal val PronunciationButtonSize = 32.dp
 private val IconSize = 24.dp
 
 /**
