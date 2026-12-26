@@ -1,5 +1,6 @@
 package com.hive.hiragana.domain.repository
 
+import com.hive.hiragana.domain.model.DefaultSetSpec
 import com.hive.hiragana.domain.model.PracticeSet
 import com.hive.hiragana.domain.model.PracticeSetType
 import com.hive.hiragana.domain.model.Script
@@ -28,6 +29,7 @@ interface PracticeSetRepository {
 
     suspend fun deleteSet(id: Long)
 
-    /** Replaces a set's members wholesale (add/remove while editing). */
-    suspend fun updateMembers(id: Long, members: List<String>)
+    suspend fun seedDefaults(defaults: List<DefaultSetSpec>)
+
+    suspend fun editSet(id: Long, name: String, members: List<String>)
 }

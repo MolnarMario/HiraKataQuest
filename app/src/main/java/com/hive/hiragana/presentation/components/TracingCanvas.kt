@@ -1,5 +1,6 @@
 package com.hive.hiragana.presentation.components
 
+import androidx.compose.ui.platform.testTag
 import android.graphics.Paint
 import android.view.MotionEvent
 import androidx.compose.foundation.BorderStroke
@@ -16,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -26,9 +28,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalDensity
@@ -45,6 +47,7 @@ import com.hive.hiragana.drawing.canvas.drawGhostCharacter
 import com.hive.hiragana.drawing.canvas.drawGhostStrokes
 import com.hive.hiragana.drawing.canvas.drawPracticeGrid
 import com.hive.hiragana.drawing.canvas.ghostFitScale
+import com.hive.hiragana.drawing.canvas.nearestCellIndex
 import com.hive.hiragana.drawing.canvas.planSheetGrid
 import com.hive.hiragana.drawing.stroke.StrokeCapture
 import com.hive.hiragana.presentation.theme.LocalKanaColors
@@ -71,8 +74,17 @@ private data class PlacedSheet(
     val top: Float,
 ) {
     /** Width of one copy of the glyph row. */
-    val slotContentWidth: Float get() = grid.side * cellCount + cellGap * (cellCount - 1)
-    val bottom: Float get() = top + grid.side * grid.rows + slotGap * (grid.rows - 1)
+    val across = minOf(grid.cellsPerLine, cellCount)
+    val slotWidth = grid.side * across + cellGap * (across - 1)
+    val slotHeight = grid.side * grid.lines + cellGap * (grid.lines - 1)
+    val bottom = top + slotHeight * grid.rows + slotGap * (grid.rows - 1)
+    val cells = List(grid.copies * cellCount) { i ->
+        val copy = i / cellCount
+        val index = i % cellCount
+        val x = left + (copy % grid.cols) * (slotWidth + slotGap) + (index % across) * (grid.side + cellGap)
+        val y = top + (copy / grid.cols) * (slotHeight + slotGap) + (index / across) * (grid.side + cellGap)
+        Rect(Offset(x, y), Size(grid.side, grid.side))
+    }
 }
 
 private fun Density.placeSheet(
@@ -90,14 +102,15 @@ private fun Density.placeSheet(
         layout = layout,
         cellCount = cellCount,
         availWidth = size.width - margin,
-        availHeight = size.height - margin - notesMinHeight.toPx(),
+        availHeight = (size.height - margin - notesMinHeight.toPx()).coerceAtLeast(1f),
         cellGap = cellGap,
         slotGap = slotGap,
         cellFloor = 40.dp.toPx(),
     )
-    val slotContentWidth = grid.side * cellCount + cellGap * (cellCount - 1)
+    val across = minOf(grid.cellsPerLine, cellCount)
+    val slotContentWidth = grid.side * across + cellGap * (across - 1)
     val gridWidth = slotContentWidth * grid.cols + slotGap * (grid.cols - 1)
-    val gridHeight = grid.side * grid.rows + slotGap * (grid.rows - 1)
+    val gridHeight = (grid.side * grid.lines + cellGap * (grid.lines - 1)) * grid.rows + slotGap * (grid.rows - 1)
     return PlacedSheet(
         cellCount = cellCount,
         cellGap = cellGap,
@@ -139,6 +152,7 @@ fun TracingCanvas(
     canvasState: CanvasState,
     characters: List<String>,
     modifier: Modifier = Modifier,
+    inputEnabled: Boolean = true,
     showGrid: Boolean = true,
     showGhost: Boolean = true,
     layout: PracticeLayout = PracticeLayout.SINGLE,
@@ -215,11 +229,6 @@ fun TracingCanvas(
         // keeps the sheet reading as a card against the dark background.
         border = if (kanaColors.isDark) BorderStroke(1.dp, kanaColors.gridGuide) else null,
     ) {
-        // The writing cells in canvas px, refreshed each draw pass — the
-        // pointer filter rejects strokes that don't START inside one, and
-        // the ink render clips to them, so nothing can be drawn outside the
-        // bordered writing area (margins, the score strip, between slots).
-        val inkBounds = remember(canvasState) { mutableListOf<Rect>() }
         val rejectStroke = remember(canvasState) { booleanArrayOf(false) }
         val touchSlopPx = with(LocalDensity.current) { 6.dp.toPx() }
 
@@ -245,11 +254,52 @@ fun TracingCanvas(
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
+        val density = LocalDensity.current
+        val sheet = remember(density, constraints, layout, characters.size, headerHeight, notesMinHeight) {
+            with(density) {
+                val size = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+                placeSheet(size, layout, characters.size, headerHeight, notesMinHeight)
+            }
+        }
+        val inkBounds = sheet.cells
+        val frames = remember(sheet) {
+            if (sheet.grid.copies == 1) inkBounds.map { CellRect(it.left, it.top, it.width) } else emptyList()
+        }
+        val width = remember(characters, ghostPaint, sheet) {
+            val side = sheet.grid.side
+            val fit = characters.filter { it.isNotEmpty() }.minOfOrNull { ghostFitScale(ghostPaint, it, side) } ?: 1f
+            (side * fit * BrushWidthFraction).coerceAtLeast(1f)
+        }
+        SideEffect {
+            canvasState.lastCell = frames.singleOrNull()
+            canvasState.kanaCellRects = frames
+            canvasState.brushBaseWidthPx = width
+            canvasState.brushEffect = brushEffect
+            canvasState.fitToSheet(inkBounds)
+        }
+
+        // Separate display list so moving the pen never repaints static guides.
+        Canvas(Modifier.fillMaxSize().graphicsLayer()) {
+            inkBounds.forEachIndexed { i, cell ->
+                val index = i % sheet.cellCount
+                if (showGrid) drawPracticeGrid(cell, kanaColors.gridBorder, kanaColors.gridGuide)
+                if (showGhost) {
+                    val strokes = ghostStrokePaths.getOrNull(index)
+                    if (characterForm == CharacterForm.HANDWRITTEN && !strokes.isNullOrEmpty()) {
+                        drawGhostStrokes(strokes, cell, KANJIVG_VIEWBOX, kanaColors.ghost)
+                    } else {
+                        characters.getOrNull(index)?.let { drawGhostCharacter(it, cell, ghostPaint) }
+                    }
+                }
+            }
+        }
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
+                .testTag("writing-area")
                 .pointerInteropFilter { event ->
+                    if (!inputEnabled) return@pointerInteropFilter true
                     when (event.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
                             val start = Offset(event.x, event.y)
@@ -263,153 +313,21 @@ fun TracingCanvas(
                     }
                 },
         ) {
-            // A slot is one full copy of the glyph row. The grid comes from
-            // [planSheetGrid] (pure, unit-tested): XL is exactly one copy —
-            // the only layout with well-defined scoring cells — and the L/M/S
-            // sizes form a chain where each step is guaranteed BOTH visibly
-            // smaller cells (≤75% of the previous size's) AND strictly more
-            // copies, filling the sheet with complete rows (no ragged
-            // half-empty last row), down to a 40dp writability floor.
-            val sheet = placeSheet(size, layout, characters.size, headerHeight, notesMinHeight)
-            val (cellCount, cellGap, slotGap) = sheet
-            val cols = sheet.grid.cols
-            val side = sheet.grid.side
-            val repetitions = sheet.grid.copies
-            val slotContentWidth = sheet.slotContentWidth
-            val left = sheet.left
-            val top = sheet.top
-
-            // 1 + 2. one practice grid + ghost glyph per cell, repeated per
-            // slot — always a complete cols×rows grid, so the sheet has no
-            // ragged half-empty last row. The grid and ghost toggles each
-            // skip their own drawing only — cell layout is unchanged either
-            // way, so ink and glyph positions stay identical.
-            inkBounds.clear()
-            val inkClip = Path()
-            for (copy in 0 until repetitions) {
-                val slotLeft = left + (copy % cols) * (slotContentWidth + slotGap)
-                val slotTop = top + (copy / cols) * (side + slotGap)
-                for (index in 0 until cellCount) {
-                    val cell = Rect(
-                        Offset(slotLeft + index * (side + cellGap), slotTop),
-                        Size(side, side),
-                    )
-                    inkBounds.add(cell)
-                    inkClip.addRect(cell)
-                    if (showGrid) {
-                        drawPracticeGrid(cell, borderColor = kanaColors.gridBorder, guideColor = kanaColors.gridGuide)
-                    }
-                    if (showGhost) {
-                        // Handwritten form draws the KanjiVG strokes (grey brush)
-                        // when available for this cell; otherwise — and always in
-                        // printed form — the system-font glyph.
-                        val handwrittenStrokes =
-                            if (characterForm == CharacterForm.HANDWRITTEN) {
-                                ghostStrokePaths.getOrNull(index)
-                            } else {
-                                null
-                            }
-                        if (!handwrittenStrokes.isNullOrEmpty()) {
-                            drawGhostStrokes(handwrittenStrokes, cell, KANJIVG_VIEWBOX, kanaColors.ghost)
-                        } else {
-                            characters.getOrNull(index)?.let { glyph ->
-                                drawGhostCharacter(glyph, cell, ghostPaint)
-                            }
-                        }
-                    }
+            fun drawInk(path: Path, x: Float, y: Float) {
+                val cell = inkBounds.getOrNull(nearestCellIndex(x, y, inkBounds)) ?: return
+                clipRect(cell.left, cell.top, cell.right, cell.bottom) {
+                    drawPath(path, inkColor, alpha = brushEffect.spec.alpha)
                 }
-            }
-
-            // Publish the single-character cell for FIT scoring. Only a lone
-            // character in a 1×1 layout has a well-defined guide cell; word
-            // sheets and multi-copy layouts leave it null (fit is skipped).
-            canvasState.lastCell = if (repetitions == 1 && cellCount == 1) {
-                CellRect(left = left, top = top, size = side)
-            } else {
-                null
-            }
-
-            // Publish the per-kana cells (in glyph order) for per-character
-            // scoring of a whole word. Only the single-copy sheet has
-            // unambiguous cells — a multi-copy 2×2/3×3 layout repeats the row,
-            // so its ink can't be attributed to one kana; leave it empty there.
-            canvasState.kanaCellRects = if (repetitions == 1) {
-                (0 until cellCount).map { index ->
-                    CellRect(left = left + index * (side + cellGap), top = top, size = side)
-                }
-            } else {
-                emptyList()
-            }
-
-            // Brush geometry is built in pixels at input time, so the ink
-            // width must be published before the next stroke starts — every
-            // draw pass refreshes it (cheap plain-field write). A ViewModel
-            // change of sheet (advance, layout switch) clears the ink via
-            // canvasClearKey; a resize of the SAME sheet (font size, fold,
-            // window resize, Activity recreation) is handled by fitToSheet
-            // below, which moves the ink to the new cells.
-            //
-            // Ink width is the SAME fraction of the glyph the stroke-order demo
-            // uses ([BrushWidthFraction]), so the user's brush reads as the same
-            // % of the character as the demo — at every size. It scales with the
-            // *effective* glyph size (`side` × `glyphFit`), so it thins
-            // automatically for words and dense 2×2/3×3 layouts (which shrink
-            // `side`) and for composite "multi-symbol" glyphs like きゃ/ファ,
-            // which are drawn shrunk to fit the cell width (ghostFitScale < 1).
-            val glyphFit = characters.filter { it.isNotEmpty() }
-                .minOfOrNull { ghostFitScale(ghostPaint, it, side) } ?: 1f
-            canvasState.brushBaseWidthPx = (side * glyphFit * BrushWidthFraction).coerceAtLeast(1f)
-            // Publish the current brush effect the same way, before the next
-            // stroke starts, so its geometry is baked at the chosen effect.
-            canvasState.brushEffect = brushEffect
-            // After the brush width: a remap rebuilds ribbons at it. A copy,
-            // because inkBounds is refilled in place every pass.
-            canvasState.fitToSheet(inkBounds.toList())
-
-            // 3 + 4. completed strokes, then the active one — filled brush
-            // ribbons, width baked in. Each stroke is clipped to the SINGLE
-            // cell it started in (not the union of all cells), so a line drawn
-            // inside one box stays within that box's edges and can never spill
-            // into a neighbouring character's cell. The effect's fill alpha
-            // (e.g. a translucent marker) is applied at draw time.
-            val inkAlpha = brushEffect.spec.alpha
-            // The cell a stroke starting at (x, y) belongs to — the one whose
-            // slop-inflated bounds contains the start (same predicate as the
-            // ACTION_DOWN acceptance test, so every accepted stroke matches one).
-            fun startCell(x: Float, y: Float): Rect? {
-                val p = Offset(x, y)
-                return inkBounds.firstOrNull { it.inflate(touchSlopPx).contains(p) }
             }
             canvasState.completedPaths.forEachIndexed { i, path ->
-                val start = canvasState.currentSession.strokes.getOrNull(i)?.points?.firstOrNull()
-                val cell = start?.let { startCell(it.x, it.y) }
-                if (cell != null) {
-                    clipRect(cell.left, cell.top, cell.right, cell.bottom) {
-                        drawPath(path = path, color = inkColor, alpha = inkAlpha)
-                    }
-                } else {
-                    clipPath(inkClip) { drawPath(path = path, color = inkColor, alpha = inkAlpha) }
-                }
+                canvasState.currentSession.strokes[i].points.firstOrNull()?.let { drawInk(path, it.x, it.y) }
             }
             canvasState.activePath?.let { path ->
-                val start = canvasState.activeStrokeStart
-                val cell = start?.let { startCell(it.x, it.y) }
-                if (cell != null) {
-                    clipRect(cell.left, cell.top, cell.right, cell.bottom) {
-                        drawPath(path = path, color = inkColor, alpha = inkAlpha)
-                    }
-                } else {
-                    clipPath(inkClip) { drawPath(path = path, color = inkColor, alpha = inkAlpha) }
-                }
+                canvasState.activeStrokeStart?.let { drawInk(path, it.x, it.y) }
             }
         }
         if (notes != null) {
-            // The same placement the draw pass uses, so the text starts
-            // exactly where the squares end.
-            val sheetBottom = with(LocalDensity.current) {
-                val size = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-                placeSheet(size, layout, characters.size, headerHeight, notesMinHeight).bottom.toDp()
-            }
+            val sheetBottom = with(density) { sheet.bottom.toDp() }
             Box(
                 modifier = Modifier
                     .fillMaxSize()

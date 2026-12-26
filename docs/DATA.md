@@ -6,7 +6,7 @@ map see [ARCHITECTURE.md](ARCHITECTURE.md); for how the loaded stroke data is
 rendered and traced see [DRAWING.md](DRAWING.md); for project status and known
 gaps see [HISTORY.md](../docs/HISTORY.md) and the root [README.md](../README.md).
 
-Current scope (Phases 1–3 plus the 2026-07-04 content expansions): the
+The shipped deck contains the
 **complete kana inventory for two scripts**, each in its own asset directory.
 `assets/hiragana/` has 113 characters (46 base gojūon あ〜ん at frequencies 1–46,
 25 dakuten/handakuten 47–71, 33 yōon 72–104, and 9 extended — small tsu っ, small
@@ -15,12 +15,12 @@ the long-vowel mark ー at 101–147, 25 dakuten 148–172, 33 yōon 173–205, 
 singles 206–214, and 22 foreign-sound composites ファ/ティ/… at 215–236). Each
 directory has its own `index.json`, one JSON per character (including generated
 Phase 2 `strokeAnimations` timing data), and its own `vocabulary.json` (Phase 3;
-247 hiragana + 150 katakana words). Four properties are **derived, never
+669 hiragana + 175 katakana words). Four properties are **derived, never
 stored** in the JSON (same discipline as `strokeAnimations`): a character's
 [Script][] comes from the directory it was read from, its base-vs-voiced
 [KanaKind][] from the glyph's Unicode NFD decomposition, and its yōon-ness and
 extended-ness from its small kana ([KanaUnits][]). `HiraganaAssetDataSource`
-reads every script directory and concatenates the results into one merged deck /
+reads each script and concatenates the results into one merged deck /
 word list; `AssetCharacterRepository` sorts that merged deck by `frequency`
 (disjoint per-script bands, so hiragana comes before katakana and — within a
 script — base before dakuten before yōon before extended). What the learner
@@ -32,21 +32,16 @@ Since the post-Phase-3 stroke rework, the `strokes[]` geometry in those assets i
 **imported from KanjiVG** (© Ulrich Apel, CC BY-SA 3.0,
 <http://kanjivg.tagaini.net>) rather than hand-authored — see the import
 pipeline in §1; yōon and extended-katakana composites have no single KanjiVG
-file, so their strokes are **composed** from the base kana + a small kana. Room
-is **v6** and **unchanged by the content additions above**: those characters
-(ids like `kata_a`, `ga`, `kya`, `kata_fu_a`, `sokuon`) and words are just new
-rows in the existing tables — no migration. The schema itself grew five times: the
-Phase 3 v1→v2 migration renamed the original graded-attempts table to
-`practice_history` and added three tables for spaced-repetition state,
-introduction progress, and vocabulary unlocks; a later v2→v3 migration added
-three nullable handwriting-score columns to `practice_history`; a v3→v4
-migration added two tables for **practice sets** — user-curated lists of
-characters or words (§5); a v4→v5 migration added the `reading_progress`
-table for the **Reading track**'s per-item quiz accuracy (§5); and a v5→v6
-migration added `practice_sets.updatedAt` for the sets manager's newest/oldest
-sort (§5). No network, no user-editable *asset* data; the five migrations
-(`MIGRATION_1_2`, `MIGRATION_2_3`, `MIGRATION_3_4`, `MIGRATION_4_5`,
-`MIGRATION_5_6`) are the project's only ones.
+file, so their strokes are **composed** from the base kana and a small kana.
+Gradle generates one compact catalog per script from the same manifest and
+character files. The loader reads catalog metadata on the IO dispatcher and
+expands each stroke’s binary frame data on first use. Missing or invalid
+catalogs fall back to the original files. The Android parity test compares
+every character and frame with that fallback.
+
+Room v8 stores progress separately from the assets. See [the migration and
+scoring policies](#5-room-persistence) for the current schema. The former SRS
+session flow in the early design sections below is historical.
 
 [Script]: ../app/src/main/java/com/hive/hiragana/domain/model/Script.kt
 [KanaKind]: ../app/src/main/java/com/hive/hiragana/domain/model/KanaKind.kt
@@ -54,6 +49,16 @@ sort (§5). No network, no user-editable *asset* data; the five migrations
 [ScriptScope]: ../app/src/main/java/com/hive/hiragana/domain/model/ScriptScope.kt
 
 ---
+
+## Generated character catalog
+
+Gradle runs `generateKanaCatalog` before building the app. Each script gets a
+catalog in manifest order, with frame data stored as Base64 groups of two
+big-endian floats (x, y) and a 64-bit time in milliseconds. The loader decodes
+the bytes at startup and creates frame objects on first use. Missing or invalid
+catalogs fall back to the original per-file loader for that script. Always
+edit the source files and regenerate animations using the Python tool.
+`StorageTest` compares the generated catalogs to the source files on Android.
 
 ## 1. Asset pipeline
 
@@ -432,25 +437,15 @@ and `vocabulary_progress` tables one-for-one (§5).
 
 ## 5. Room persistence
 
-All in `app/src/main/java/com/hive/hiragana/data/local/`. The schema is at **v6**.
-**Phase 3 upgraded the database from v1 to v2** — additive changes plus one rename,
-via a real `Migration`, no destructive fallback — a later handwriting-scoring
-change upgraded **v2 to v3**, purely additive (three nullable columns), the
-practice-sets feature upgraded **v3 to v4**, purely additive (two new tables),
-the Reading track upgraded **v4 to v5**, purely additive (one new table), and the
-sets manager's newest/oldest sort upgraded **v5 to v6**, purely additive (one new
-column on `practice_sets`).
+The current schema is **Room v8** in `hiragana-practice.db`. `HiraganaDatabase.build` registers every migration from v1. Exported schemas start at v2. The Android `StorageTest` opens a reconstructed v1 and every exported predecessor with the production migration chain, then verifies scores, member order and cascading deletes. The retired scheduler’s tables remain intact.
 
-### Database
+### Score history and seeds in v7 and v8
 
-`HiraganaDatabase` — `version = 6` (was 1, then 2, then 3, then 4, then 5), **`exportSchema = true`** (was
-`false` — this closes a wart §7 had flagged since Phase 1), file name
-`"hiragana-practice.db"` (unchanged), built via the `HiraganaDatabase.build(context)`
-companion helper (`Room.databaseBuilder(...).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()`).
-Instantiated lazily in `AppContainer`. The exported schema history is committed at
-`app/schemas/com.hive.hiragana.data.local.HiraganaDatabase/` — `2.json` through
-`6.json` all exist; future schema changes must add a new numbered file here via a
-real `Migration`, never a destructive fallback.
+Version 7 added nullable `headline_score`. Version 8 indexes `practice_history.character` and backfills `score_stats` with the exact original aggregate. Rows without form scores stay outside the summary. A null headline falls back to the row’s form. The history is authoritative. Both inserting a batch and lowering a headline rebuild the affected groups inside the writing transaction, including their best scores. The Library observes only the small summary table.
+
+Word and glyph progress still share a key within each track. Ambiguous historic rows remain unchanged. A one-unit word writes one scored row. A multi-unit word writes one per scored cell, including repeats, and adds a word average only if every cell can be scored. A missing reference prevents an average. Blank cells also mark the word incomplete for retakes. Reading ensures and increments its row in a single transaction. A word’s meaning can affect its reading result.
+
+A completed legacy seed preference is honored to preserve user deletions. Otherwise one transaction writes the seed markers and ordered starter sets. A partially completed legacy install can adopt exact matches by script, type, name and ordered members. Editing a set replaces its members and name together.
 
 ### `MIGRATION_1_2`
 
@@ -487,12 +482,7 @@ CREATE TABLE IF NOT EXISTS `vocabulary_progress` (
 
 A v1 database (any row set from Phases 1–2) upgrades in place: existing
 `practice_attempts` rows survive under `practice_history` with `source = 'FREE'`; the
-three new tables start empty, so a returning user's characters are all treated as
-un-introduced until they resume a session (there is no way to backfill `ReviewCard`s
-from historical grades — the old schema never recorded which character was traced with
-enough structure for that). **This migration is statically verified against the exported
-v2 schema but has never run against a real v1 database on a device/emulator** — see §7
-caveat 9.
+three new tables start empty.
 
 ### `MIGRATION_2_3`
 
@@ -603,18 +593,13 @@ migrated table's and fails validation on a mismatch. From v6 on, `renameSet` and
 | `fit_score` | `REAL`, nullable | `fitScore: Float? = null` | **v3.** FIT dial (0..100); set/`NULL` under the same conditions as `form_score` |
 | `recognition_score` | `REAL`, nullable | `recognitionScore: Float? = null` | **v3.** ML Kit recognition sub-score (0..100); `NULL` when recognition didn't run |
 
-No indices beyond the primary key. No foreign keys (characters live in
-assets, not the DB). The three v3 score columns are **advisory only** — nothing
-reads them back into the SRS scheduler or any gate; they are persisted for a future
-history/stats readout and the Library's per-character score summary.
+Version 7 adds `headline_score REAL` to the fields above. Version 8 indexes the character field.
 
-### DAO: `PracticeAttemptDao`
+### DAO methods
 
-| Method | Signature | Notes |
-|---|---|---|
-| `insert` | `@Insert suspend fun insert(attempt: PracticeAttemptEntity): Long` | Returns the new row id (return value ignored by the caller) |
-| `observeAll` | `@Query("SELECT * FROM practice_history ORDER BY created_at DESC") fun observeAll(): Flow<List<PracticeAttemptEntity>>` | Table name updated for the rename; newest first; **no current subscriber** (see §6) |
-| `observeScoreStats` | `fun observeScoreStats(): Flow<List<CharacterScoreStats>>` | Per-glyph quality aggregates for the Library, `GROUP BY character` over `AVG/MAX(form_score)`, `AVG/MAX(fit_score)`, `COUNT(*)`, `WHERE form_score IS NOT NULL`. The `NOT NULL` filter keeps unscored and pre-v3 rows out; **scored per-kana word rows and word-level average rows DO pass it**, so both feed the per-glyph squares and the word card (see §6) |
+- `record` inserts all rows and refreshes the affected stats in one transaction. It returns row IDs in order.
+- `updateHeadline` updates the matching row and recomputes its group.
+- `observeAll` reads history newest first. `observeScoreStats` observes `score_stats`.
 
 ### Repository: `RoomPracticeRepository`
 
@@ -847,85 +832,7 @@ exactly as in Phase 3.
 
 ## 6. Write and read paths
 
-### Write path
-
-Grading now routes through `PracticeViewModel.gradeCurrentCharacter(grade, session)`
-(`app/src/main/java/com/hive/hiragana/presentation/viewmodels/PracticeViewModel.kt`),
-which dispatches to one of four phase-specific handlers
-(`gradeReview`/`gradePractice`/`gradeVocabulary`/`gradeFree`) — see
-docs/ARCHITECTURE.md §4/§8 for the full session-phase routing. What's constant across
-all four, and unchanged in spirit since Phase 1:
-
-1. A **double-grade guard** returns early if this `DrawingSession` was already consumed
-   by the previous grade (Phase 3; an identity check, `session === lastGradedSession`).
-2. **Synchronously snapshot** the attempt: build a `PracticeAttempt` from the grade,
-   `session.strokes.size`, `session.durationMillis()`, `System.currentTimeMillis()`, and
-   (Phase 3) a `PracticeSource` reflecting the active phase. Synchronous because the
-   canvas — and the `DrawingSession` inside `CanvasState` — is cleared by a
-   `LaunchedEffect` as soon as `PracticeUiState.canvasClearKey` changes (see
-   [DRAWING.md](DRAWING.md)).
-3. **Fire-and-forget persist** through one of two private helpers on `PracticeViewModel`,
-   both of which persist inside a `viewModelScope.launch { runCatching { … }.onFailure { Log.w(TAG, …) } }`
-   (tag `HiraganaSession`; the Phase 1/2 wart of a silently-discarded `runCatching` is
-   **fixed as of Phase 3** — failures are logged, though still not retried or surfaced):
-   - **`recordAttempt(character, grade, session, source)`** — single-character attempts.
-     A single character is **scored** (and thus carries `form_score`/`fit_score`) only
-     when it was written in exactly one 1×1 guide cell (`pendingCellRect != null`, plus a
-     non-empty reference and user ink); multi-copy 2×2/3×3 layouts leave the cell null
-     and record an **unscored** row (the quiz forces `PracticeLayout.SINGLE`, so it always
-     scores).
-   - **`recordWordAttempt(word, grade, session, source)`** — whole-word (VOCABULARY /
-     word FREE) attempts. On a 1×1 sheet (one guide cell per kana unit — `pendingCells`),
-     it scores each kana cell-by-cell and persists **one `practice_history` row PER kana**
-     (`character` = the unit glyph, `romaji` = the unit's romaji, `form_score`/`fit_score`
-     set) **PLUS one word-level row** (`character` = the full word kana string) carrying
-     the **average** form/fit across the scored units. Multi-copy 2×2/3×3 (no per-kana
-     cells) falls back to a single **unscored** word row.
-   - **Grading off ⇒ nothing recorded.** When `scoringMode == ScoringMode.OFF`, BOTH
-     helpers early-return **without inserting any row at all** — for FREE practice AND
-     the SRS session phases (REVIEWS/NEW_CHARACTER/PRACTICE/VOCABULARY). This is a
-     deliberate "pure practice, no score to store" policy; it resolves a prior divergence
-     where FREE recorded nothing but sessions still wrote unscored rows. The SRS
-     side-effects in step 4 are written **separately by the callers** and are unaffected
-     by this early return.
-
-   Consequence of the per-kana word rows: because they pass `observeScoreStats`'
-   `form_score IS NOT NULL … GROUP BY character` filter, **word practice now contributes
-   to each kana's per-glyph average** (and the word-level row colors the Library word
-   card). Word-cell ink is drawn smaller and rougher than a single-character sheet, so it
-   can pull a glyph's average down.
-4. Phase-specific follow-up, without awaiting the insert: REVIEWS reschedules the card
-   via `SrsScheduler.next(...)` and persists it (`LearningRepository.upsertReviewCard`,
-   also `runCatching` + `Log.w` on failure); NEW_CHARACTER/PRACTICE's final rep seeds a
-   new `ReviewCard`; VOCABULARY records `vocabularyRepository.recordPractice(...)`;
-   FREE just advances. These SRS/unlock writes run regardless of `scoringMode` (the
-   grading-off policy in step 3 gates only the `practice_history` insert, not scheduling
-   or vocab unlock/staleness). Every branch bumps `canvasClearKey`, advancing the UI
-   regardless of whether any of these writes succeeded.
-
-The plain "Next" button (FREE only) calls `advanceToNextCharacter()` directly and writes
-nothing.
-
-### Read path (exists, unused — but no longer the *only* read path)
-
-`PracticeRepository.observeAttempts(): Flow<List<PracticeAttempt>>` →
-`RoomPracticeRepository.observeAttempts()` → `dao.observeAll()` mapped to
-domain models, newest first, **still has zero callers** — nothing in the UI or
-ViewModel collects it; it remains reserved for a future stats/history screen (§9 of
-docs/PHASE3-DESIGN.md names the COMPLETE summary as a "consumer candidate," but the
-summary today reads its stats from in-memory session state, not this `Flow`). What
-*has* changed is that Phase 3 added real reads elsewhere: `LearningRepository.getReviewCards()`
-/ `getCharacterProgress()` and `VocabularyRepository.getProgress()` are read once per
-session start (`PracticeViewModel.startSession()`) to feed `LessonGenerator.generate(...)`
-— so grading history now *does* influence future behavior, just through the new
-progress tables rather than by replaying `practice_history`.
-
-The score columns added in v3 also have a **live reader**: `PracticeRepository.observeScoreSummaries()`
-→ `RoomPracticeRepository` (maps `dao.observeScoreStats()`'s `CharacterScoreStats` rows to
-`CharacterScoreSummary`) is `collect`ed by `PracticeViewModel` into `PracticeUiState.scoreStats`
-for the Library's per-glyph / per-word quality readout. This is the one place `form_score`/
-`fit_score` are read back — and only in aggregate (`AVG`/`MAX` per glyph), never into the SRS
-scheduler.
+See [the current architecture](ARCHITECTURE.md#current-flow). The historical storage descriptions above document older schema versions. New submissions use `PracticeRepository.recordAttempts` and a later optional `updateHeadline`. Set creation, membership edits, reading tallies and starter seeding have their own transactions. Failed operations can be retried while the ViewModel is alive. Unsaved writing does not survive process death.
 
 ## 7. Data integrity caveats
 
@@ -983,12 +890,6 @@ the rest (plus two new Phase 3 items) remain traps for future work.
    word list (logged once, then cached) rather than propagating the error — a
    deliberate asymmetry with caveat 7, made because vocabulary is a secondary feature
    layered on top of the core tracing experience, which must keep working either way.
-9. **The v1→v2 migration has never run on a device/emulator (Phase 3).** `MIGRATION_1_2`
-   is statically verified against the exported v2 schema (`app/schemas/.../2.json`) and
-   was exercised in the Phase 3 test suite only insofar as the SQL was checked
-   column-for-column against that schema — no actual v1 database has been upgraded at
-   runtime. This is the single largest remaining risk in Phase 3's persistence layer.
-
 ## 8. HOWTO: adding a new character
 
 Example: add か (ka). Since the KanjiVG import, stroke paths are **never

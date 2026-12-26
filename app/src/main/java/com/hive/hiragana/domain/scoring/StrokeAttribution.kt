@@ -11,14 +11,25 @@ data class WordUnitScore(val glyph: String, val score: CharacterScore, val index
  * so each kana of a whole word (traced on one sheet, one cell per
  * [com.hive.hiragana.domain.model.KanaUnits] unit) can be scored independently.
  *
- * The canvas captures all ink in one flat list regardless of cell; a stroke is
- * attributed to the cell whose CENTER is nearest the stroke's centroid. Nearest-
- * center (rather than strict point-in-rect) means a stroke landing in the small
- * gap between cells still counts toward the closer kana instead of being
- * dropped. Android-free and deterministic, so it is unit-tested like the rest of
- * the scoring domain.
+ * Ownership follows the first sample, including slop in a gap. Overshoot
+ * stays with the original cell and penalizes fit there. Ties go left/up.
  */
 object StrokeAttribution {
+    inline fun nearest(x: Float, y: Float, count: Int, cellAt: (Int) -> CellRect): Int {
+        var best = -1
+        var distance = Float.MAX_VALUE
+        for (i in 0 until count) {
+            val cell = cellAt(i)
+            val dx = maxOf(cell.left - x, 0f, x - (cell.left + cell.size))
+            val dy = maxOf(cell.top - y, 0f, y - (cell.top + cell.size))
+            val d = dx * dx + dy * dy
+            if (d < distance) {
+                best = i
+                distance = d
+            }
+        }
+        return best
+    }
 
     /**
      * Groups [strokes] by nearest [cells] entry, preserving stroke order within
@@ -33,26 +44,8 @@ object StrokeAttribution {
         val groups = List(cells.size) { mutableListOf<List<Pt>>() }
         for (stroke in strokes) {
             if (stroke.isEmpty()) continue
-            var cx = 0f
-            var cy = 0f
-            for (p in stroke) {
-                cx += p.x
-                cy += p.y
-            }
-            cx /= stroke.size
-            cy /= stroke.size
-
-            var best = 0
-            var bestDist = Float.MAX_VALUE
-            for (i in cells.indices) {
-                val dx = cx - cells[i].centerX
-                val dy = cy - cells[i].centerY
-                val d = dx * dx + dy * dy
-                if (d < bestDist) {
-                    bestDist = d
-                    best = i
-                }
-            }
+            val start = stroke.first()
+            val best = nearest(start.x, start.y, cells.size) { cells[it] }
             groups[best].add(stroke)
         }
         return groups

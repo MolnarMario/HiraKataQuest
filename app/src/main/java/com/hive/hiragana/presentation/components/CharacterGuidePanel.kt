@@ -85,8 +85,8 @@ fun CharacterGuidePanel(
     character: HiraganaCharacter?,
     // e.g. "character 12 of 73" / "word 20 of 84" — the item's position in the
     // active script's ordered deck (characters) or word list. Null hides it.
-    positionLabel: String? = null,
     modifier: Modifier = Modifier,
+    positionLabel: String? = null,
     word: VocabularyWord? = null,
     // The deck characters for the word's kana units, in order — drives the
     // per-kana stroke-order previews in word mode (empty in character mode).

@@ -110,12 +110,20 @@ object GeometryScorer {
      * reference stroke polylines (any consistent space — viewBox is fine),
      * stroke-ordered. [cell] enables the FIT dial (null → fit is null).
      */
+    class Reference internal constructor(val normalized: List<List<Pt>>) {
+        val samples = normalized.map { resample(it, RESAMPLE_N) }
+    }
+
+    fun prepare(strokes: List<List<Pt>>) = Reference(normalizeToUnitSquare(strokes))
+
     fun score(
         userStrokes: List<List<Pt>>,
         referenceStrokes: List<List<Pt>>,
         cell: CellRect?,
-    ): GeometryScore {
-        val expected = referenceStrokes.size
+    ): GeometryScore = score(userStrokes, prepare(referenceStrokes), cell)
+
+    fun score(userStrokes: List<List<Pt>>, reference: Reference, cell: CellRect?): GeometryScore {
+        val expected = reference.normalized.size
         val actual = userStrokes.count { it.isNotEmpty() }
         val user = userStrokes.filter { it.isNotEmpty() }
 
@@ -128,7 +136,8 @@ object GeometryScorer {
         // FORM: normalize whole attempt + whole reference into unit squares,
         // then compare stroke-by-stroke in draw order.
         val userNorm = normalizeToUnitSquare(user)
-        val refNorm = normalizeToUnitSquare(referenceStrokes)
+        val refNorm = reference.normalized
+        val samples = userNorm.map { resample(it, RESAMPLE_N) }
 
         val matched = min(userNorm.size, refNorm.size)
         var strokeScoreSum = 0f
@@ -138,8 +147,8 @@ object GeometryScorer {
         var backwardsCount = 0
 
         for (i in 0 until matched) {
-            val u = resample(userNorm[i], RESAMPLE_N)
-            val r = resample(refNorm[i], RESAMPLE_N)
+            val u = samples[i]
+            val r = reference.samples[i]
 
             val forwardShape = meanPointDistance(u, r)
             val reverseShape = meanPointDistance(u.asReversed(), r)
@@ -184,7 +193,7 @@ object GeometryScorer {
         // "did you draw the whole character" and "did you draw anything that
         // isn't the character" both finally count. Multiplicative, because
         // resembling the target is a precondition for quality, not a bonus.
-        val resemblance = resemblance(userNorm, refNorm)
+        val resemblance = sampledResemblance(samples.flatten(), reference.samples.flatten())
         val gate = (resemblance / GATE_FULL).coerceIn(0f, 1f)
 
         var form01 = (STROKE_WEIGHT * perStrokeAvg + PROPORTION_WEIGHT * proportionScore) * gate
@@ -296,6 +305,10 @@ object GeometryScorer {
         // cost stays bounded regardless of how fast the user drew.
         val userPts = user.flatMap { resample(it, RESAMPLE_N) }
         val refPts = reference.flatMap { resample(it, RESAMPLE_N) }
+        return sampledResemblance(userPts, refPts)
+    }
+
+    private fun sampledResemblance(userPts: List<Pt>, refPts: List<Pt>): Float {
         if (userPts.isEmpty() || refPts.isEmpty()) return 0f
 
         val coverage = meanNearness(refPts, userPts)
@@ -312,10 +325,12 @@ object GeometryScorer {
         for (p in from) {
             var nearest = Float.MAX_VALUE
             for (q in to) {
-                val d = dist(p, q)
+                val dx = p.x - q.x
+                val dy = p.y - q.y
+                val d = dx * dx + dy * dy
                 if (d < nearest) nearest = d
             }
-            sum += (1f - nearest / COVERAGE_TOLERANCE).coerceIn(0f, 1f)
+            sum += (1f - sqrt(nearest) / COVERAGE_TOLERANCE).coerceIn(0f, 1f)
         }
         return sum / from.size
     }

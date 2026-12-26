@@ -1,5 +1,7 @@
 package com.hive.hiragana.drawing.canvas
 
+import com.hive.hiragana.domain.scoring.CellRect
+import com.hive.hiragana.domain.scoring.StrokeAttribution
 import androidx.compose.ui.geometry.Rect
 import com.hive.hiragana.drawing.stroke.StrokePoint
 
@@ -16,18 +18,10 @@ import com.hive.hiragana.drawing.stroke.StrokePoint
  *  the point, else the nearest by edge distance (strokes may start up to the
  *  canvas's touch slop outside a cell). -1 only when [cells] is empty. */
 internal fun nearestCellIndex(x: Float, y: Float, cells: List<Rect>): Int {
-    var best = -1
-    var bestDistance = Float.MAX_VALUE
-    cells.forEachIndexed { index, cell ->
-        val dx = maxOf(cell.left - x, 0f, x - cell.right)
-        val dy = maxOf(cell.top - y, 0f, y - cell.bottom)
-        val distance = dx * dx + dy * dy
-        if (distance < bestDistance) {
-            best = index
-            bestDistance = distance
-        }
+    return StrokeAttribution.nearest(x, y, cells.size) { i ->
+        val rect = cells[i]
+        CellRect(rect.left, rect.top, rect.width)
     }
-    return best
 }
 
 /** [point] moved from [from] to [to], keeping its position relative to the

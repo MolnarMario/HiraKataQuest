@@ -1,5 +1,7 @@
 package com.hive.hiragana.data.repository
 
+import com.hive.hiragana.data.local.StarterSet
+import com.hive.hiragana.domain.model.DefaultSetSpec
 import com.hive.hiragana.data.local.PracticeSetDao
 import com.hive.hiragana.data.local.PracticeSetEntity
 import com.hive.hiragana.data.local.PracticeSetWithItems
@@ -50,8 +52,19 @@ class RoomPracticeSetRepository(
 
     override suspend fun deleteSet(id: Long) = dao.deleteSet(id)
 
-    override suspend fun updateMembers(id: Long, members: List<String>) =
-        dao.replaceItems(id, members, updatedAt = System.currentTimeMillis())
+    override suspend fun editSet(id: Long, name: String, members: List<String>) =
+        dao.edit(id, name, members, updatedAt = System.currentTimeMillis())
+
+    override suspend fun seedDefaults(defaults: List<DefaultSetSpec>) {
+        val now = System.currentTimeMillis()
+        dao.seed(defaults.map { spec ->
+            val header = PracticeSetEntity(
+                name = spec.name, type = spec.type.name, script = spec.script.key,
+                createdAt = now, updatedAt = now,
+            )
+            StarterSet(spec.seedId, header, spec.members)
+        })
+    }
 }
 
 private fun PracticeSetWithItems.toDomain(): PracticeSet = PracticeSet(

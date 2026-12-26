@@ -1,5 +1,9 @@
 package com.hive.hiragana.presentation.viewmodels
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CoroutineStart
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -9,62 +13,60 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.hive.hiragana.HiraganaApplication
 import com.hive.hiragana.domain.audio.PronunciationPlayer
 import com.hive.hiragana.domain.audio.VoiceStatus
-import com.hive.hiragana.domain.model.DefaultPracticeSets
-import com.hive.hiragana.domain.model.Grade
-import com.hive.hiragana.domain.model.SpecialKana
-import com.hive.hiragana.domain.model.StreakEncouragement
+import com.hive.hiragana.domain.model.AppMode
+import com.hive.hiragana.domain.model.AppearanceMode
 import com.hive.hiragana.domain.model.CUSTOM_MNEMONIC_STORY_MAX
 import com.hive.hiragana.domain.model.CUSTOM_MNEMONIC_TITLE_MAX
+import com.hive.hiragana.domain.model.CharacterForm
+import com.hive.hiragana.domain.model.DefaultPracticeSets
+import com.hive.hiragana.domain.model.Grade
 import com.hive.hiragana.domain.model.HiraganaCharacter
 import com.hive.hiragana.domain.model.KanaMnemonic
-import com.hive.hiragana.domain.model.KanjiForm
-import com.hive.hiragana.domain.model.KanjiUsage
-import com.hive.hiragana.domain.model.StrongKanaWords
-import com.hive.hiragana.domain.model.PracticeAttempt
-import com.hive.hiragana.domain.model.PracticeLayout
 import com.hive.hiragana.domain.model.KanaReading
 import com.hive.hiragana.domain.model.KanaUnits
+import com.hive.hiragana.domain.model.PracticeLayout
 import com.hive.hiragana.domain.model.PracticeSet
 import com.hive.hiragana.domain.model.PracticeSetType
 import com.hive.hiragana.domain.model.PracticeSource
+import com.hive.hiragana.domain.model.ReadingProgress
 import com.hive.hiragana.domain.model.Script
 import com.hive.hiragana.domain.model.ScriptScope
+import com.hive.hiragana.domain.model.SpecialKana
+import com.hive.hiragana.domain.model.StreakEncouragement
+import com.hive.hiragana.domain.model.StrongKanaWords
 import com.hive.hiragana.domain.model.VocabularyWord
 import com.hive.hiragana.domain.repository.CharacterRepository
 import com.hive.hiragana.domain.repository.HandwritingRecognizer
 import com.hive.hiragana.domain.repository.PracticeRepository
 import com.hive.hiragana.domain.repository.PracticeSetRepository
-import com.hive.hiragana.domain.repository.RecognizerStrokePoint
-import com.hive.hiragana.domain.model.AppMode
-import com.hive.hiragana.domain.model.AppearanceMode
-import com.hive.hiragana.domain.model.CharacterForm
-import com.hive.hiragana.domain.model.ReadingProgress
 import com.hive.hiragana.domain.repository.ReadingProgressRepository
+import com.hive.hiragana.domain.repository.RecognizerStrokePoint
 import com.hive.hiragana.domain.repository.SettingsRepository
 import com.hive.hiragana.domain.repository.VocabularyRepository
-import com.hive.hiragana.domain.update.AppUpdater
-import com.hive.hiragana.domain.update.UpdateInfo
-import com.hive.hiragana.domain.update.UpdateState
 import com.hive.hiragana.domain.scoring.CellRect
 import com.hive.hiragana.domain.scoring.CharacterScore
 import com.hive.hiragana.domain.scoring.CharacterScoreSummary
-import com.hive.hiragana.domain.scoring.GeometryScorer
-import com.hive.hiragana.domain.scoring.Pt
 import com.hive.hiragana.domain.scoring.RecognitionResult
 import com.hive.hiragana.domain.scoring.ScoringMode
-import com.hive.hiragana.domain.scoring.StrokeAttribution
 import com.hive.hiragana.domain.scoring.WordUnitScore
+import com.hive.hiragana.domain.update.AppUpdater
+import com.hive.hiragana.domain.update.UpdateInfo
+import com.hive.hiragana.domain.update.UpdateState
 import com.hive.hiragana.drawing.canvas.BrushEffect
 import com.hive.hiragana.drawing.stroke.DrawingSession
-import com.hive.hiragana.drawing.stroke.durationMillis
 import java.time.Clock
-import kotlin.math.roundToInt
 import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "HiraganaSession"
 
@@ -83,206 +85,14 @@ enum class SessionPhase {
     FREE,
 }
 
-/** Stage of the library-launched "Quiz me!" overlay. */
-enum class QuizStage { SETUP, RUNNING, SUMMARY }
-
-/** Which track a quiz belongs to — Writing (handwriting) or Reading (recall). */
-enum class QuizKind { WRITING, READING }
-
-/** How the learner answers a READING quiz item. */
-enum class ReadingAnswerStyle { CHOICE, TYPE }
-
-/**
- * Which way round a READING quiz asks its items.
- *
- * [KANA_TO_ROMAJI] is recognition (the original behaviour): the printed glyph or
- * word is the prompt and the learner supplies its reading. [ROMAJI_TO_KANA]
- * inverts it into recall: the reading is the prompt and the learner supplies the
- * kana, either by picking it or by typing it with a Japanese keyboard.
- *
- * The two directions share one [QuizItem] — its `answer` is always the kana and
- * its `prompt` always the reading — so only the UI and the typed-answer matcher
- * differ ([RomajiMatch] forward, [KanaAnswerMatch] reverse). Both record into the
- * same per-item reading tallies.
- */
-enum class ReadingDirection { KANA_TO_ROMAJI, ROMAJI_TO_KANA }
-
-/** One reading flashcard: the printed glyph/word on the front, reading + meaning on the back. */
-data class ReadingCard(
-    val glyph: String,
-    val romaji: String,
-    val meaning: String?,
-    // The word's kanji spelling, for informative-only reveal; null for
-    // single characters and kana-only words.
-    val kanji: String? = null,
-    // How often that kanji form is seen (colored tag); null when no kanji.
-    val kanjiUsage: KanjiUsage? = null,
-    // Other kanji sharing this reading (homophones); empty for most words.
-    val otherKanjiForms: List<KanjiForm> = emptyList(),
-)
-
-/**
- * Reading-track flashcard study state: a flip through the scoped deck/words.
- * Answers (a multiple-choice tap or typed romaji) are checked on the card but
- * NOT recorded — pure study, so it does not feed the reading quiz percentages.
- * Transient (like [QuizState]); not carried across rebuilds.
- */
-data class ReadingFlashcardState(
-    val cards: List<ReadingCard>,
-    val index: Int = 0,
-    val revealed: Boolean = false,
-    // Monotonic counter bumped on every advance. The screen keys its per-card
-    // answer state on THIS, not [index]: a 1-card deck's index wraps 0→0 on
-    // Next, so an index-keyed remember would never reset and the card would
-    // re-reveal forever off its stale answer. The serial always changes.
-    val serial: Int = 0,
-    // Launched from a saved set (vs a single browse item): closing should
-    // reopen the Library on the Sets tab rather than the browse page, mirroring
-    // the quiz-from-set round-trip (see closeReadingFlashcards / closeQuiz).
-    val fromSet: Boolean = false,
-    // Correct-answer streak + the encouragement line for the latest answer (null
-    // before the first answer). Study is not recorded, but a good run is still
-    // rewarded. See [StreakEncouragement].
-    val streak: Int = 0,
-    val streakMessage: String? = null,
-) {
-    val current: ReadingCard? get() = cards.getOrNull(index)
-}
-
-/**
- * State of the "Quiz me!" overlay: write [characters] one at a time from
- * their romaji prompt alone. The ghost tracing guide stays off while
- * writing ([revealed] shows it, along with the kana, for self-checking),
- * while [showGrid] (the crosshair practice cell) is a per-quiz choice
- * that never touches the persisted grid setting. **Next submits** the
- * current character — it is auto-scored (no self-grade) and recorded — and
- * advances; an empty canvas + Next is a genuine skip. [results] (by
- * character id) holds the auto quality-score headline for each SUBMITTED
- * character; a character absent from the map was skipped. Back re-visits an
- * earlier character (blank canvas — re-writing re-submits, overwriting its
- * result). Overlays whatever phase is active, exactly like the library;
- * closing it restores that phase.
- */
-/**
- * One item a quiz walks through: either a single character or a whole word.
- * The RUNNING screen only reads the interface ([prompt] shown from memory,
- * [answer] revealed on Submit, [glyphs] laid out on the canvas), so it renders
- * both uniformly; the ViewModel branches on the concrete type only to pick the
- * scoring path (single-character vs per-kana word scoring). [key] identifies
- * the item in [QuizState.results].
- */
-sealed interface QuizItem {
-    val key: String
-    val prompt: String
-    val answer: String
-    val glyphs: List<String>
-    val subtitle: String?
-
-    /** The word's kanji spelling, if any — informative-only (never a char). */
-    val kanji: String?
-
-    /** How often the [kanji] form is seen (colored tag); null when no kanji. */
-    val kanjiUsage: KanjiUsage?
-
-    /** Other kanji sharing this reading (homophones); empty for most words. */
-    val otherKanjiForms: List<KanjiForm>
-}
-
-data class CharQuizItem(val character: HiraganaCharacter) : QuizItem {
-    override val key: String get() = character.id
-    override val prompt: String get() = character.romaji
-    override val answer: String get() = character.character
-    override val glyphs: List<String> get() = listOf(character.character)
-    override val subtitle: String? get() = null
-    override val kanji: String? get() = null
-    override val kanjiUsage: KanjiUsage? get() = null
-    override val otherKanjiForms: List<KanjiForm> get() = emptyList()
-}
-
-data class WordQuizItem(
-    val word: VocabularyWord,
-    override val prompt: String,
-) : QuizItem {
-    override val key: String get() = word.kana
-    override val answer: String get() = word.kana
-    override val glyphs: List<String> get() = KanaUnits.split(word.kana)
-    override val subtitle: String get() = word.meaning
-    override val kanji: String? get() = word.kanji
-    override val kanjiUsage: KanjiUsage? get() = word.kanjiUsage
-    override val otherKanjiForms: List<KanjiForm> get() = word.otherKanjiForms
-}
-
-data class QuizState(
-    val stage: QuizStage = QuizStage.SETUP,
-    val requestedCount: Int = 5,
-    val showGrid: Boolean = true,
-    val items: List<QuizItem> = emptyList(),
-    val index: Int = 0,
-    val revealed: Boolean = false,
-    // Two-step per item: false = writing (ghost off, no feedback, button
-    // "Submit"); true = the item has been submitted and is being reviewed
-    // (ghost revealed, feedback shown, button "Next"). Reset on advance/back.
-    val submitted: Boolean = false,
-    val results: Map<String, Int> = emptyMap(),
-    // Item keys the learner actually wrote+submitted, regardless of whether a
-    // score was produced — distinguishes a written-but-unscored item (e.g.
-    // ScoringMode.OFF, so no headline lands in [results]) from a genuine skip.
-    val submittedKeys: Set<String> = emptySet(),
-    // Which source the quiz draws from: null = the active-script character
-    // scope (the original behaviour); otherwise a saved practice set's id.
-    val selectedSetId: Long? = null,
-    // Reading-quiz configuration (ignored by writing quizzes). READING shows the
-    // printed glyph and asks for the reading; answered by multiple choice or by
-    // typing romaji; words optionally also test the English meaning.
-    val kind: QuizKind = QuizKind.WRITING,
-    val readingAnswerStyle: ReadingAnswerStyle = ReadingAnswerStyle.CHOICE,
-    // Which way round the reading quiz asks: see [ReadingDirection]. The default
-    // is the original kana-to-reading direction, so an unchanged setup card runs
-    // exactly the quiz it always did.
-    val readingDirection: ReadingDirection = ReadingDirection.KANA_TO_ROMAJI,
-    val readingTestMeaning: Boolean = false,
-    // Whether the pre-answer "Hint" (mnemonic) button is offered DURING an item
-    // (reading OR writing quiz) — a per-quiz setup choice, so a learner can test
-    // cold. The post-answer reveal's mnemonic chip is independent of this
-    // (always shown when memory hints are on). Default true keeps prior behaviour.
-    val showHints: Boolean = true,
-    // Writing-quiz setup: after Submit, play the answer's stroke-order ANIMATION
-    // in the header corner (the same demo free practice uses). Default on; a
-    // learner who finds it distracting can turn it off. Ignored by the reading
-    // quiz (which has no canvas).
-    val showStrokeDemo: Boolean = true,
-    // Reading-quiz correct-answer streak + the encouragement line for the latest
-    // answer (null before the first answer). See [StreakEncouragement].
-    val streak: Int = 0,
-    val streakMessage: String? = null,
-    // Optional total stopwatch (a per-run setup toggle, both quiz kinds).
-    // [startedAtMillis] is captured (from the injected clock) when the quiz
-    // enters RUNNING; [elapsedMillis] is frozen when it reaches SUMMARY (the
-    // total the summary shows). Both null when the timer is off.
-    val timerEnabled: Boolean = false,
-    val startedAtMillis: Long? = null,
-    val elapsedMillis: Long? = null,
-) {
-    val current: QuizItem? get() = items.getOrNull(index)
-
-    /** True on the quiz's last item — Next becomes Finish. */
-    val isLast: Boolean get() = index >= items.size - 1
-}
+enum class SetSave { IDLE, SAVING, SAVED, FAILED }
 
 /**
  * Session/deck state for the practice screen. Drawing state is deliberately
  * kept out — it lives in the UI-owned CanvasState.
  *
- * [currentCharacter] derives from whichever phase is active: the head of
- * the review queue, the new character being introduced/practiced, or
- * (FREE only) [currentIndex] over [freeCharacters]. Word steps have no
- * single current character — the whole word is traced on one sheet; the
- * canvas renders [canvasGlyphs], which is the word's kana in word modes
- * and the single current character otherwise. [canvasClearKey] increments
- * on every advance (each review, each practice rep, each word, each phase
- * change) so PracticeScreen can re-key its clearing LaunchedEffect off a
- * single monotonic counter instead of tracking every phase's own position
- * field.
+ * A free-practice sheet shows one character or one word. Advancing
+ * increments [canvasClearKey] so PracticeScreen clears the retained ink.
  */
 data class PracticeUiState(
     val isLoading: Boolean = true,
@@ -308,6 +118,10 @@ data class PracticeUiState(
     // LIBRARY (browse everything; overlays whatever phase is active)
     val isLibraryOpen: Boolean = false,
     val allWords: List<VocabularyWord> = emptyList(),
+    val deck: DeckIndex = DeckIndex(characters, allWords),
+    val storageError: String? = null,
+    val setSave: SetSave = SetSave.IDLE,
+    val incompleteWord: Boolean = false,
     // Saved practice sets (user-curated character/word lists), newest first.
     // Observed from the repository; durable across session rebuilds.
     val practiceSets: List<PracticeSet> = emptyList(),
@@ -394,7 +208,7 @@ data class PracticeUiState(
     // reset wherever [lastScore] is.
     val lastWordScores: List<WordUnitScore>? = null,
     // Average headline across [lastWordScores] (the number shown below the
-    // canvas). Null when there are no per-kana word scores.
+    // canvas). Only complete, fully scoreable words have an average.
     val lastWordAverage: Int? = null,
     // Per-glyph quality history (avg/best), keyed by glyph string, for the
     // Library rows in WRITING mode. Sourced from the DB, carried across resets.
@@ -535,7 +349,7 @@ data class PracticeUiState(
             set == null -> activeScriptCharacters.map { readingOf(it) }
             set.type == PracticeSetType.WORDS ->
                 set.members
-                    .mapNotNull { kana -> allWords.firstOrNull { it.kana == kana } }
+                    .mapNotNull { kana -> deck.byKana[kana] }
                     .map { pronunciationOf(it) }
             else -> set.members.mapNotNull { characterByGlyph[it] }.map { readingOf(it) }
         }
@@ -574,9 +388,7 @@ data class PracticeUiState(
      * Words grid composes cards while fast-scrolling. Not a constructor property,
      * so it stays out of the data class's equals/copy.
      */
-    private val characterByGlyph: Map<String, HiraganaCharacter> by lazy(LazyThreadSafetyMode.NONE) {
-        characters.associateBy { it.character }
-    }
+    private val characterByGlyph get() = deck.byGlyph
 
     /**
      * Space-separated per-unit romaji for [word] — the pronunciation shown
@@ -620,15 +432,8 @@ data class PracticeUiState(
 }
 
 /**
- * Drives free practice: on launch it loads the deck and drops into [FREE]
- * practice on a random item from the last-used Library section (scoped by the
- * Study-scope settings). There is no guided study session — whether an attempt
- * is scored is governed solely by [PracticeUiState.scoringMode]. The library's
- * "Quiz me!" overlay and user/default practice sets are the structured modes.
- *
- * All repository writes are fire-and-forget from [viewModelScope] but,
- * unlike the Phase 1 attempt-recording wart, log failures instead of
- * swallowing them silently.
+ * Loads the Library, coordinates reading and writing, and saves submissions
+ * asynchronously. Failed operations remain available for retry until dismissed.
  */
 class PracticeViewModel(
     private val characterRepository: CharacterRepository,
@@ -643,6 +448,8 @@ class PracticeViewModel(
     // Checks GitHub Releases for a newer build and installs it (no Play Store).
     private val appUpdater: AppUpdater,
     private val clock: Clock = Clock.systemDefaultZone(),
+    private val scoringDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val elapsedTime: () -> Long = android.os.SystemClock::elapsedRealtime,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -692,30 +499,36 @@ class PracticeViewModel(
      * clobber attempt N's score on the Submit→Again→resubmit flow (same glyph,
      * so a glyph-only guard would wrongly pass). Written only on the main thread.
      */
-    private var scoreAttemptSeq = 0
+    private var scoreAttemptSeq = 0L
 
-    /**
-     * The guide cell captured from the canvas at the moment of the current
-     * submit tap, used for the FIT score. Set by the submit entry points
-     * ([freeSubmit]/[quizSubmit]) before dispatch and read by [recordAttempt];
-     * null when the layout has no single well-defined cell.
-     */
-    private var pendingCellRect: CellRect? = null
+    private data class FailedStorage(val message: String, val retry: suspend () -> Unit)
+    private val failures = ArrayDeque<FailedStorage>()
 
-    /**
-     * The per-kana guide cells captured from the canvas at the moment of the
-     * current submit tap, used to score a whole word cell-by-cell. Set by the
-     * submit entry points alongside [pendingCellRect] and read by
-     * [recordWordAttempt]; empty when the layout has no per-kana cells (multi-
-     * copy 2×2/3×3 sheets), which is exactly when a word must not be scored.
-     */
-    private var pendingCells: List<CellRect> = emptyList()
+    private fun storage(message: String, action: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, message, e)
+                failures.addLast(FailedStorage(message, action))
+                _uiState.update { it.copy(storageError = failures.first().message) }
+            }
+        }
+    }
+
+    fun resolveStorageError(retry: Boolean) {
+        val failed = failures.removeFirstOrNull() ?: return
+        _uiState.update { it.copy(storageError = failures.firstOrNull()?.message) }
+        if (retry) storage(failed.message, failed.retry)
+    }
 
     init {
         startPractice()
         // Long-lived: keeps the Library's per-glyph score history live as
         // attempts are recorded. Independent of session resets.
-        viewModelScope.launch {
+        storage("Couldn’t load writing scores. Retry to reconnect.") {
             practiceRepository.observeScoreSummaries().collect { summaries ->
                 _uiState.update { it.copy(scoreStats = summaries.associateBy { s -> s.character }) }
             }
@@ -723,14 +536,14 @@ class PracticeViewModel(
         // Long-lived: keeps saved practice sets live for the Library's Sets tab
         // and the Quiz-me source picker. Independent of session resets (carried
         // through rebuilt()).
-        viewModelScope.launch {
+        storage("Couldn’t load practice sets. Retry to reconnect.") {
             practiceSetRepository.observeSets().collect { sets ->
                 _uiState.update { it.copy(practiceSets = sets) }
             }
         }
         // Long-lived: keeps per-glyph reading-quiz accuracy live for the
         // Library's Reading-mode tint + rows. Independent of session resets.
-        viewModelScope.launch {
+        storage("Couldn’t load reading scores. Retry to reconnect.") {
             readingProgressRepository.observe().collect { stats ->
                 _uiState.update { it.copy(readingStats = stats.associateBy { s -> s.itemKey }) }
             }
@@ -771,17 +584,19 @@ class PracticeViewModel(
     /**
      * Download the pending update and hand it to the installer. If the app can't
      * yet request installs, sends the user to grant the permission and leaves the
-     * dialog up (they grant it, come back, and tap Update again).
+     * dialog up until the permission result is checked on resume.
      */
     fun startUpdate() {
         val info = pendingUpdate ?: return
-        if (!appUpdater.canInstall()) {
-            appUpdater.requestInstallPermission()
-            return
-        }
+        if (_uiState.value.updateState is UpdateState.Downloading) return
         viewModelScope.launch {
-            _uiState.update { it.copy(updateState = UpdateState.Downloading(info, 0)) }
             try {
+                if (!appUpdater.canInstall()) {
+                    appUpdater.requestInstallPermission()
+                    waitingForPermission = true
+                    return@launch
+                }
+                _uiState.update { it.copy(updateState = UpdateState.Downloading(info, 0)) }
                 val apk = appUpdater.download(info) { pct ->
                     _uiState.update { st ->
                         if (st.updateState is UpdateState.Downloading) {
@@ -796,6 +611,8 @@ class PracticeViewModel(
                 // The system installer takes over; reset so re-opening the app
                 // mid-flow doesn't re-nag, and a cancelled install just clears.
                 _uiState.update { it.copy(updateState = UpdateState.Idle) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(updateState = UpdateState.Failed(e.message ?: "Couldn't download the update."))
@@ -804,16 +621,28 @@ class PracticeViewModel(
         }
     }
 
-    /** Retry after a failed download (the pending update is still remembered). */
+    private var waitingForPermission = false
+
+    fun resumeUpdate() {
+        if (!waitingForPermission) return
+        waitingForPermission = false
+        if (appUpdater.canInstall()) startUpdate()
+        else _uiState.update {
+            it.copy(updateState = UpdateState.Failed("Install permission was denied. Allow installs to continue."))
+        }
+    }
+
     fun retryUpdate() = startUpdate()
 
     /** Dismiss the update dialog for now ("Later"); it re-offers next launch. */
     fun dismissUpdate() {
+        waitingForPermission = false
         _uiState.update { it.copy(updateState = UpdateState.Idle) }
     }
 
     /** Don't offer this specific version again ("Skip this version"). */
     fun skipUpdate() {
+        waitingForPermission = false
         pendingUpdate?.let { settingsRepository.setSkippedUpdateVersion(it.versionName) }
         _uiState.update { it.copy(updateState = UpdateState.Idle) }
     }
@@ -851,97 +680,38 @@ class PracticeViewModel(
         startPractice()
     }
 
-    /**
-     * App-launch entry point: loads the deck + word/progress data, then drops
-     * straight into FREE practice on a random item from the learner's last-used
-     * Library section ([PracticeUiState.librarySection]), scoped by the active
-     * script and the Study-scope opt-ins. Replaces the old session-first launch:
-     * there is no separate graded SRS session anymore — whether an attempt is
-     * scored is governed solely by [PracticeUiState.scoringMode] (Score my
-     * writing). The SRS scheduler code stays in place but is no longer entered
-     * from launch.
-     */
+    /** Home can accept a track choice while the two cached asset loads run. */
     private fun startPractice() {
         viewModelScope.launch {
-            runCatching {
-                val characters = characterRepository.getCharacters()
-                val words = vocabularyRepository.getWords()
-                DeckLoad(characters = characters, allWords = words)
-            }.onSuccess { load ->
+            try {
+                val load = coroutineScope {
+                    val words = async { vocabularyRepository.getWords() }
+                    DeckLoad(characterRepository.getCharacters(), words.await())
+                }
+                val deck = DeckIndex(load.characters, load.allWords)
                 _uiState.update {
                     it.copy(
-                        isLoading = false,
-                        characters = load.characters,
-                        allWords = load.allWords,
-                        errorMessage = if (load.characters.isEmpty()) {
-                            "No characters found."
-                        } else {
-                            null
-                        },
+                        isLoading = false, characters = load.characters, allWords = load.allWords,
+                        deck = deck, errorMessage = if (load.characters.isEmpty()) "No characters found." else null,
                     )
                 }
-                if (load.characters.isNotEmpty()) {
-                    seedDefaultSetsIfNeeded(load.characters, load.allWords)
-                    // Don't auto-enter a track on launch — the opening screen
-                    // (appMode == null) lets the learner pick Reading or Writing.
-                    // Only Writing needs its free-practice item set up eagerly;
-                    // Reading renders the Library hub via its own screen branch.
-                    if (_uiState.value.appMode == AppMode.WRITING) {
-                        enterWritingLibrary()
+                if (load.characters.isEmpty()) return@launch
+                // Resolve an early Home tap before seeding. Seed completion never navigates.
+                if (_uiState.value.appMode == AppMode.WRITING) enterWritingLibrary()
+                if (!settingsRepository.hasSeededDefaultSets()) {
+                    storage("Couldn’t prepare starter sets.") {
+                        practiceSetRepository.seedDefaults(DefaultPracticeSets.build(load.characters, load.allWords))
                     }
                 }
-            }.onFailure { error ->
-                Log.w(TAG, "Failed to start practice", error)
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = "Couldn't load the library",
-                    )
-                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to start practice", e)
+                _uiState.update { it.copy(isLoading = false, errorMessage = "Couldn't load the library") }
             }
         }
     }
 
-    /**
-     * Seeds the built-in [DefaultPracticeSets] into the library the first time
-     * ever (guarded by the [SettingsRepository] latch). Runs once per install —
-     * fresh installs and existing installs upgrading from before defaults
-     * existed both seed on the next launch; a default the user later deletes
-     * does not reappear. Fire-and-forget per set; the observe stream picks them
-     * up into [PracticeUiState.practiceSets].
-     */
-    private suspend fun seedDefaultSetsIfNeeded(
-        deck: List<HiraganaCharacter>,
-        words: List<VocabularyWord>,
-    ) {
-        if (settingsRepository.hasSeededDefaultSets()) return
-        // Skip any default already present (e.g. a previous seed that failed
-        // partway then retried this launch) so a retry can't duplicate the sets
-        // that did land.
-        val existingNames = _uiState.value.practiceSets.map { it.name }.toSet()
-        runCatching {
-            DefaultPracticeSets.build(deck, words)
-                .filterNot { it.name in existingNames }
-                .forEach { spec ->
-                    practiceSetRepository.createSet(spec.name, spec.type, spec.script, spec.members)
-                }
-        }.onSuccess {
-            // Only latch on success: if seeding threw (disk full, transient Room
-            // error), leave the flag unset so the next launch tries again rather
-            // than permanently stranding the user with zero/partial defaults.
-            settingsRepository.setDefaultSetsSeeded()
-        }.onFailure { Log.w(TAG, "Failed to seed default practice sets", it) }
-    }
-
-    /**
-     * Enters FREE practice on a random item drawn from the last-used Library
-     * section: a random word (cycling the whole scoped word list) when the
-     * learner was last on the Words tab, otherwise a random character (cycling
-     * the scoped character deck). Reads the current in-memory deck/words and the
-     * active scope from state, so callers that only changed scope (the
-     * Study-scope setters) can re-enter without reloading. Falls back from Words
-     * to Characters when no words are in scope.
-     */
     private fun enterFreePracticeFromLastSection() {
         val state = _uiState.value
         // Words resume on a random word; Characters AND the Sets tab
@@ -1021,24 +791,9 @@ class PracticeViewModel(
         if (session.strokes.none { it.points.isNotEmpty() }) return
         if (session === lastGradedSession) return
 
-        val word = state.freeWord
-        val character = if (word == null) {
-            state.freeCharacters.getOrNull(state.currentIndex) ?: return
-        } else {
-            null
-        }
-
-        lastGradedSession = session
-        pendingCellRect = cellRect
-        pendingCells = cells
-        if (word != null) {
-            // Words aren't per-kana scored; recordWordAttempt clears any
-            // lingering single-character feedback so no stale card shows.
-            recordWordAttempt(word, Grade.GOOD, session, PracticeSource.FREE)
-        } else if (character != null) {
-            recordAttempt(character, Grade.GOOD, session, PracticeSource.FREE)
-        }
-        _uiState.update { it.copy(freeSubmitted = true, gradedCount = it.gradedCount + 1) }
+        val item = state.freeWord?.let { WordQuizItem(it, state.pronunciationOf(it)) }
+            ?: state.currentCharacter?.let(::CharQuizItem) ?: return
+        submitWriting(item, session, cellRect, cells, null)
     }
 
     /**
@@ -1125,43 +880,14 @@ class PracticeViewModel(
         includeDiacritics: Boolean = this.includeDiacritics,
         includeYoon: Boolean = this.includeYoon,
         includeExtended: Boolean = this.includeExtended,
-    ): PracticeUiState = PracticeUiState(
-        isLoading = isLoading,
-        isLibraryOpen = isLibraryOpen,
-        characters = characters,
-        allWords = allWords,
-        practiceSets = practiceSets,
-        beginnerMode = beginnerMode,
-        isGridEnabled = isGridEnabled,
-        isGhostEnabled = isGhostEnabled,
-        isLibraryGridView = isLibraryGridView,
-        librarySection = librarySection,
-        setsSortKey = setsSortKey,
-        brushInkColor = brushInkColor,
-        brushInkColorDark = brushInkColorDark,
-        brushEffect = brushEffect,
-        practiceLayout = practiceLayout,
-        scoringMode = scoringMode,
-        scoreStats = scoreStats,
-        readingStats = readingStats,
-        activeScript = activeScript,
-        includeDiacritics = includeDiacritics,
-        includeYoon = includeYoon,
-        includeExtended = includeExtended,
-        characterForm = characterForm,
-        appMode = appMode,
-        appearance = appearance,
-        autoNarrateEnabled = autoNarrateEnabled,
-        readingAutoSpeakEnabled = readingAutoSpeakEnabled,
-        readingMeaningPractice = readingMeaningPractice,
-        mnemonicsEnabled = mnemonicsEnabled,
-        kanjiHintsEnabled = kanjiHintsEnabled,
-        mnemonicChoices = mnemonicChoices,
-        customMnemonics = customMnemonics,
-        libraryCategories = libraryCategories,
-        ttsStatus = ttsStatus,
-        updateState = updateState,
-        canvasClearKey = canvasClearKey + 1,
+    ): PracticeUiState = copy(
+        isLoading = isLoading, isLibraryOpen = isLibraryOpen, activeScript = activeScript,
+        includeDiacritics = includeDiacritics, includeYoon = includeYoon, includeExtended = includeExtended,
+        phase = SessionPhase.LOADING, freeCharacters = emptyList(), freeWords = emptyList(),
+        currentIndex = 0, gradedCount = 0, freeWord = null, freeSubmitted = false,
+        quiz = null, readingFlashcard = null, pendingOpenSetsManager = false,
+        lastScore = null, lastScoredCharacter = null, lastWordScores = null, lastWordAverage = null,
+        incompleteWord = false, canvasClearKey = canvasClearKey + 1,
     )
 
     /**
@@ -1318,7 +1044,7 @@ class PracticeViewModel(
         if (mode == _uiState.value.appMode) return
         settingsRepository.setAppMode(mode)
         _uiState.update { it.copy(appMode = mode) }
-        if (mode == AppMode.WRITING) enterWritingLibrary()
+        if (mode == AppMode.WRITING && !_uiState.value.isLoading) enterWritingLibrary()
     }
 
     /**
@@ -1699,7 +1425,7 @@ class PracticeViewModel(
             when (set.type) {
                 PracticeSetType.CHARACTERS -> {
                     val chars = set.members
-                        .mapNotNull { glyph -> state.characters.firstOrNull { it.character == glyph } }
+                        .mapNotNull { glyph -> state.deck.byGlyph[glyph] }
                     if (chars.isEmpty()) return@update state
                     state.copy(
                         isLibraryOpen = false,
@@ -1719,7 +1445,7 @@ class PracticeViewModel(
                 }
                 PracticeSetType.WORDS -> {
                     val words = set.members
-                        .mapNotNull { kana -> state.allWords.firstOrNull { it.kana == kana } }
+                        .mapNotNull { kana -> state.deck.byKana[kana] }
                     if (words.isEmpty()) return@update state
                     state.copy(
                         isLibraryOpen = false,
@@ -1749,16 +1475,36 @@ class PracticeViewModel(
         members: List<String>,
     ) {
         if (name.isBlank() || members.isEmpty()) return
-        viewModelScope.launch {
-            runCatching { practiceSetRepository.createSet(name.trim(), type, script, members) }
-                .onFailure { Log.w(TAG, "Failed to save practice set '$name'", it) }
+        storage("Couldn’t save the set $name.") {
+            practiceSetRepository.createSet(name.trim(), type, script, members)
         }
+    }
+
+    fun saveSetDraft(id: Long?, name: String, type: PracticeSetType, script: Script, members: List<String>) {
+        if (name.isBlank() || members.isEmpty() || _uiState.value.setSave == SetSave.SAVING) return
+        _uiState.update { it.copy(setSave = SetSave.SAVING) }
+        viewModelScope.launch {
+            try {
+                if (id == null) practiceSetRepository.createSet(name.trim(), type, script, members)
+                else practiceSetRepository.editSet(id, name.trim(), members)
+                _uiState.update { it.copy(setSave = SetSave.SAVED) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Set save failed", e)
+                _uiState.update { it.copy(setSave = SetSave.FAILED) }
+            }
+        }
+    }
+
+    fun clearSetSave() {
+        _uiState.update { it.copy(setSave = SetSave.IDLE) }
     }
 
     /**
      * Generates a Word set from the learner's **strong kana**: every word in the
      * active script whose reading units are all kana scored 85+ in BOTH writing
-     * (form/fit avg) and reading (MCQ/typed avg). Great for cementing what you
+     * (displayed average) and reading (MCQ/typed avg). Great for cementing what you
      * already know without meeting a brand-new kana. Publishes a one-shot
      * [PracticeUiState.transientMessage] with the outcome (created N words, or
      * guidance when nothing qualifies yet).
@@ -1772,7 +1518,7 @@ class PracticeViewModel(
         val mastered = buildSet {
             val glyphs = state.scoreStats.keys + state.readingStats.keys
             for (g in glyphs) {
-                val writing = state.scoreStats[g]?.let { it.avgForm ?: it.avgFit }
+                val writing = state.scoreStats[g]?.displayAverage
                 val reading = state.readingStats[g]?.colorPercent
                 if (writing != null && writing >= threshold &&
                     reading != null && reading >= threshold
@@ -1792,18 +1538,12 @@ class PracticeViewModel(
             return
         }
         val name = "Strong-kana words (${state.activeScript.displayName})"
-        viewModelScope.launch {
-            runCatching {
-                practiceSetRepository.createSet(name, PracticeSetType.WORDS, state.activeScript, members)
-            }.onSuccess {
-                _uiState.update {
-                    it.copy(transientMessage = "Created \"$name\" · ${members.size} words")
-                }
-            }.onFailure { Log.w(TAG, "Failed to generate strong-kana set", it) }
+        storage("Couldn’t create the strong-kana set.") {
+            practiceSetRepository.createSet(name, PracticeSetType.WORDS, state.activeScript, members)
+            _uiState.update { it.copy(transientMessage = "Created $name · ${members.size} words") }
         }
     }
 
-    /** Clears the one-shot [PracticeUiState.transientMessage] after it is shown. */
     fun clearTransientMessage() {
         if (_uiState.value.transientMessage != null) {
             _uiState.update { it.copy(transientMessage = null) }
@@ -1811,27 +1551,13 @@ class PracticeViewModel(
     }
 
     /** Replaces a set's members (add/remove while editing). No-op on empty members. */
-    fun updatePracticeSetMembers(id: Long, members: List<String>) {
-        if (members.isEmpty()) return
-        viewModelScope.launch {
-            runCatching { practiceSetRepository.updateMembers(id, members) }
-                .onFailure { Log.w(TAG, "Failed to update practice set $id", it) }
-        }
-    }
-
     fun renamePracticeSet(id: Long, name: String) {
         if (name.isBlank()) return
-        viewModelScope.launch {
-            runCatching { practiceSetRepository.renameSet(id, name.trim()) }
-                .onFailure { Log.w(TAG, "Failed to rename practice set $id", it) }
-        }
+        storage("Couldn’t rename the set to $name.") { practiceSetRepository.renameSet(id, name.trim()) }
     }
 
     fun deletePracticeSet(id: Long) {
-        viewModelScope.launch {
-            runCatching { practiceSetRepository.deleteSet(id) }
-                .onFailure { Log.w(TAG, "Failed to delete practice set $id", it) }
-        }
+        storage("Couldn’t delete the set.") { practiceSetRepository.deleteSet(id) }
     }
 
     // ---- QUIZ ------------------------------------------------------------
@@ -1851,6 +1577,7 @@ class PracticeViewModel(
             if (poolSize == 0) return@update state
             state.copy(
                 quiz = QuizState(
+                    elapsedTime = elapsedTime,
                     requestedCount = 5.coerceAtMost(poolSize),
                     showGrid = state.isGridEnabled,
                     selectedSetId = source,
@@ -1966,22 +1693,18 @@ class PracticeViewModel(
         // Persist the pass/fail into the reading tally (keyed by the glyph/word,
         // split by answer style). Fire-and-forget; the Library tint updates via
         // the readingStats collector.
-        viewModelScope.launch {
-            runCatching { readingProgressRepository.record(item.answer, typed, correct) }
-                .onFailure { Log.w(TAG, "Failed to record reading result for ${item.answer}", it) }
+        storage("Couldn’t save your reading for ${item.answer}.") {
+            readingProgressRepository.record(item.answer, typed, correct)
         }
     }
 
-    // ---- Reading flashcards (study mode) --------------------------------
-
-    /** Opens the reading flashcard flip over the scoped characters, starting at [character]. */
     fun openReadingFlashcardsForCharacter(character: HiraganaCharacter) {
         val state = _uiState.value
         val chars = state.activeScriptCharacters
         if (chars.isEmpty()) return
         val cards = chars.map { ReadingCard(it.character, it.romaji, null) }
         val start = chars.indexOfFirst { it.id == character.id }.coerceAtLeast(0)
-        _uiState.update { it.copy(readingFlashcard = ReadingFlashcardState(cards, start)) }
+        _uiState.update { it.copy(readingFlashcard = state.flashcards(cards, start)) }
     }
 
     /** Opens the reading flashcard flip over the scoped words, starting at [word]. */
@@ -2002,7 +1725,7 @@ class PracticeViewModel(
             )
         }
         val start = words.indexOfFirst { it.kana == word.kana }.coerceAtLeast(0)
-        _uiState.update { it.copy(readingFlashcard = ReadingFlashcardState(cards, start)) }
+        _uiState.update { it.copy(readingFlashcard = state.flashcards(cards, start)) }
     }
 
     /**
@@ -2017,11 +1740,11 @@ class PracticeViewModel(
         val set = state.practiceSet(setId) ?: return
         val cards = when (set.type) {
             PracticeSetType.CHARACTERS -> set.members.mapNotNull { glyph ->
-                state.characters.firstOrNull { it.character == glyph }
+                state.deck.byGlyph[glyph]
                     ?.let { ReadingCard(it.character, it.romaji, null) }
             }
             PracticeSetType.WORDS -> set.members.mapNotNull { kana ->
-                state.allWords.firstOrNull { it.kana == kana }
+                state.deck.byKana[kana]
                     ?.let {
                         ReadingCard(
                             it.kana, state.pronunciationOf(it), it.meaning,
@@ -2031,7 +1754,7 @@ class PracticeViewModel(
             }
         }
         if (cards.isEmpty()) return
-        _uiState.update { it.copy(readingFlashcard = ReadingFlashcardState(cards, fromSet = true)) }
+        _uiState.update { it.copy(readingFlashcard = state.flashcards(cards, fromSet = true)) }
     }
 
     /**
@@ -2140,18 +1863,15 @@ class PracticeViewModel(
         _uiState.update { state ->
             val quiz = state.quiz ?: return@update state
             val pool = buildQuizPool(state, quiz.selectedSetId)
-            if (pool.isEmpty()) return@update state
+            if (pool.isEmpty() || quiz.pending.isNotEmpty()) return@update state
             state.copy(
-                quiz = quiz.copy(
-                    stage = QuizStage.RUNNING,
-                    items = pool.take(quiz.requestedCount.coerceIn(1, pool.size)),
-                    index = 0,
-                    revealed = false,
-                    submitted = false,
-                    results = emptyMap(),
-                    submittedKeys = emptySet(),
-                    startedAtMillis = if (quiz.timerEnabled) clock.millis() else null,
-                    elapsedMillis = null,
+                quiz = quiz.begin(
+                    pool.take(quiz.requestedCount.coerceIn(1, pool.size)),
+                    if (quiz.kind == QuizKind.READING) state.answerPools(
+                        pool.map { it.answer },
+                        pool.map { SpecialKana.readingLabel(it.answer) ?: it.prompt },
+                        pool.mapNotNull { it.subtitle },
+                    ) else AnswerPools(),
                 ),
                 canvasClearKey = state.canvasClearKey + 1,
             )
@@ -2170,20 +1890,11 @@ class PracticeViewModel(
         _uiState.update { state ->
             val quiz = state.quiz ?: return@update state
             if (quiz.stage != QuizStage.SUMMARY) return@update state
+            if (quiz.kind != QuizKind.READING) return@update state
             val missed = quiz.items.filter { quiz.results[it.key] != 100 }
             if (missed.isEmpty()) return@update state
             state.copy(
-                quiz = quiz.copy(
-                    stage = QuizStage.RUNNING,
-                    items = missed.shuffled(),
-                    index = 0,
-                    revealed = false,
-                    submitted = false,
-                    results = emptyMap(),
-                    submittedKeys = emptySet(),
-                    startedAtMillis = if (quiz.timerEnabled) clock.millis() else null,
-                    elapsedMillis = null,
-                ),
+                quiz = quiz.begin(missed.shuffled()),
                 canvasClearKey = state.canvasClearKey + 1,
             )
         }
@@ -2194,7 +1905,7 @@ class PracticeViewModel(
      * handwriting score this round was strictly below [threshold] (a whole 1..99
      * number, the same scale the summary shows). Reuses the existing [QuizItem]
      * instances (prompts already baked in) and resets the per-item state exactly
-     * like [startQuiz]. Only scored items count: a skipped or unscored item (no
+     * like [startQuiz]. Incomplete words count too. A skipped or unscored item (no
      * entry in [QuizState.results], e.g. under ScoringMode.OFF) has no score to
      * be "under", so it is excluded. A no-op when nothing qualifies. This is the
      * writing counterpart to the reading quiz's [retryWrong].
@@ -2203,23 +1914,11 @@ class PracticeViewModel(
         _uiState.update { state ->
             val quiz = state.quiz ?: return@update state
             if (quiz.stage != QuizStage.SUMMARY) return@update state
-            val below = quiz.items.filter { item ->
-                val score = quiz.results[item.key]
-                score != null && score < threshold
-            }
+            if (quiz.kind != QuizKind.WRITING || quiz.pending.isNotEmpty()) return@update state
+            val below = quiz.items.filter { quiz.needsRetake(it.key, threshold) }
             if (below.isEmpty()) return@update state
             state.copy(
-                quiz = quiz.copy(
-                    stage = QuizStage.RUNNING,
-                    items = below.shuffled(),
-                    index = 0,
-                    revealed = false,
-                    submitted = false,
-                    results = emptyMap(),
-                    submittedKeys = emptySet(),
-                    startedAtMillis = if (quiz.timerEnabled) clock.millis() else null,
-                    elapsedMillis = null,
-                ),
+                quiz = quiz.begin(below.shuffled()),
                 canvasClearKey = state.canvasClearKey + 1,
             )
         }
@@ -2237,12 +1936,12 @@ class PracticeViewModel(
                 state.activeScriptCharacters.shuffled().map { CharQuizItem(it) }
             set.type == PracticeSetType.CHARACTERS ->
                 set.members
-                    .mapNotNull { glyph -> state.characters.firstOrNull { it.character == glyph } }
+                    .mapNotNull { glyph -> state.deck.byGlyph[glyph] }
                     .map { CharQuizItem(it) }
                     .shuffled()
             else ->
                 set.members
-                    .mapNotNull { kana -> state.allWords.firstOrNull { it.kana == kana } }
+                    .mapNotNull { kana -> state.deck.byKana[kana] }
                     .map { WordQuizItem(it, prompt = state.pronunciationOf(it)) }
                     .shuffled()
         }
@@ -2259,10 +1958,10 @@ class PracticeViewModel(
      * (the UI calls [quizAdvance] to skip an empty canvas) or if already
      * submitted; double-tap guarded like the other grade paths.
      *
-     * A word item is scored per-kana via [recordWordAttempt] (the same engine
+     * A word item is scored per-kana via [gradeWriting] (the same engine
      * as whole-word practice: each kana against its own reference, averaged);
      * [cells] carries the per-kana guide cells the canvas exposed. A single
-     * character goes through [recordAttempt]. Either way the headline (the word
+     * character also uses [gradeWriting]. Either way the headline (the word
      * average, or the character score) lands in [QuizState.results].
      */
     fun quizSubmit(
@@ -2276,33 +1975,7 @@ class PracticeViewModel(
         if (session.strokes.none { it.points.isNotEmpty() }) return
         if (session === lastGradedSession) return
 
-        lastGradedSession = session
-        pendingCellRect = cellRect
-        pendingCells = cells
-        val headline: Int? = when (item) {
-            is CharQuizItem ->
-                recordAttempt(item.character, Grade.GOOD, session, PracticeSource.QUIZ)?.headline
-            is WordQuizItem -> {
-                // recordWordAttempt updates lastWordScores/lastWordAverage
-                // synchronously (persistence is fire-and-forget), so the
-                // average is available immediately for the results map.
-                recordWordAttempt(item.word, Grade.GOOD, session, PracticeSource.QUIZ)
-                _uiState.value.lastWordAverage
-            }
-        }
-
-        _uiState.update { state ->
-            val live = state.quiz ?: return@update state
-            state.copy(
-                quiz = live.copy(
-                    submitted = true,
-                    revealed = true,
-                    results = if (headline != null) live.results + (item.key to headline) else live.results,
-                    submittedKeys = live.submittedKeys + item.key,
-                ),
-                // No canvasClearKey bump — keep the ink on screen for review.
-            )
-        }
+        submitWriting(item, session, cellRect, cells, quiz)
     }
 
     /**
@@ -2326,7 +1999,7 @@ class PracticeViewModel(
                     // item finishes the quiz, and only this path reaches SUMMARY
                     // (both writing and reading advance through here).
                     elapsedMillis = if (finished) {
-                        quiz.startedAtMillis?.let { clock.millis() - it }
+                        quiz.startedAtMillis?.let { quiz.elapsedTime() - it }
                     } else {
                         quiz.elapsedMillis
                     },
@@ -2356,323 +2029,113 @@ class PracticeViewModel(
         }
     }
 
-    /**
-     * Records a whole-word attempt. When the sheet is a single copy with one
-     * guide cell per kana (1×1 layout) and scoring is on, each kana is scored
-     * INDEPENDENTLY: its strokes are attributed to its cell
-     * ([StrokeAttribution.groupByCell]) and compared to that kana's reference.
-     * The per-kana scores drive the chips shown above the canvas and their
-     * average the readout below; each kana persists its own scored row (so the
-     * Library's per-glyph history includes word practice), plus one word-level
-     * row carrying the AVERAGE form/fit — keyed by the whole-word string — for
-     * the Library word card's color.
-     *
-     * **When grading is off (`ScoringMode.OFF`) nothing is recorded** — pure
-     * practice. Otherwise, if the sheet has no per-kana cells (multi-copy
-     * 2×2/3×3, where a word can't be scored per cell) it falls back to a single
-     * unscored row (character = full kana, joined romaji).
-     */
-    private fun recordWordAttempt(
-        word: VocabularyWord,
-        grade: Grade,
+    private fun submitWriting(
+        item: QuizItem,
         session: DrawingSession,
-        source: PracticeSource,
+        cell: CellRect?,
+        cells: List<CellRect>,
+        quiz: QuizState?,
     ) {
-        val characters = _uiState.value.characters
-        val units = KanaUnits.split(word.kana)
-        val romaji = units.joinToString("") { unit ->
-            characters.firstOrNull { it.character == unit }?.romaji ?: unit
+        lastGradedSession = session
+        val attempt = ++scoreAttemptSeq
+        val source = if (quiz == null) PracticeSource.FREE else PracticeSource.QUIZ
+        val state = _uiState.value
+        val mode = state.scoringMode
+        val key = item.key
+        val snapshot = SubmittedInk(session)
+        val boxes = cells.toList()
+        val time = clock.millis()
+        // Close input synchronously. Next may be tapped before geometry returns.
+        _uiState.update { live ->
+            if (quiz == null) live.copy(freeSubmitted = true, gradedCount = live.gradedCount + 1)
+            else live.copy(
+                quiz = quiz.copy(
+                    submitted = true, revealed = true, submittedKeys = quiz.submittedKeys + key,
+                    pending = quiz.pending + (key to attempt), results = quiz.results - key,
+                    incomplete = quiz.incomplete - key,
+                ),
+            )
         }
-        val createdAt = clock.millis()
-        val strokeCount = session.strokes.size
-        val durationMs = session.durationMillis()
-
-        fun persist(attempt: PracticeAttempt) {
-            viewModelScope.launch {
-                runCatching { practiceRepository.recordAttempt(attempt) }
-                    .onFailure { Log.w(TAG, "Failed to record word attempt for ${word.kana}", it) }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val grade = withContext(scoringDispatcher) {
+                gradeWriting(item, snapshot, source, mode, state.deck, cell, boxes, time)
             }
-        }
-
-        val mode = _uiState.value.scoringMode
-        // Grading off = pure practice: don't record the word attempt at all
-        // (same product decision as recordAttempt). vocab unlock/staleness is
-        // tracked separately by the caller and is unaffected.
-        if (mode == ScoringMode.OFF) {
-            _uiState.update {
-                it.copy(
-                    lastScore = null,
-                    lastScoredCharacter = null,
-                    lastWordScores = null,
-                    lastWordAverage = null,
-                )
-            }
-            return
-        }
-        val cells = pendingCells
-        val userStrokes = session.strokes
-            .map { stroke -> stroke.points.map { Pt(it.x, it.y) } }
-            .filter { it.isNotEmpty() }
-        // Per-cell scoring only when one guide cell exists per kana (1×1 sheet)
-        // and scoring is on; multi-copy 2×2/3×3 leaves pendingCells empty.
-        val canScorePerCell = mode != ScoringMode.OFF &&
-            cells.size == units.size &&
-            userStrokes.isNotEmpty()
-
-        if (canScorePerCell) {
-            val perCellStrokes = StrokeAttribution.groupByCell(userStrokes, cells)
-            val unitScores = mutableListOf<WordUnitScore>()
-            units.forEachIndexed { index, unit ->
-                val entry = characters.firstOrNull { it.character == unit }
-                val reference = entry?.strokeAnimations
-                    ?.sortedBy { it.order }
-                    ?.map { def -> def.points.map { Pt(it.x, it.y) } }
-                    ?.filter { it.isNotEmpty() }
-                    .orEmpty()
-                val ink = perCellStrokes.getOrNull(index).orEmpty()
-                // Skip units with no reference (e.g. ー) or no ink in their cell.
-                if (reference.isEmpty() || ink.isEmpty()) return@forEachIndexed
-                val geometry = GeometryScorer.score(ink, reference, cells[index])
-                // Word practice never runs recognition, so this headline is
-                // final and can be stored as-is.
-                val unitScore = CharacterScore.combine(geometry, null, mode)
-                unitScores.add(WordUnitScore(unit, unitScore, index))
-                // Each kana persists its own scored row so the Library's
-                // per-glyph avg/best reflects word practice too.
-                persist(
-                    PracticeAttempt(
-                        character = unit,
-                        romaji = entry?.romaji ?: unit,
-                        grade = grade,
-                        strokeCount = ink.size,
-                        durationMs = durationMs,
-                        createdAt = createdAt,
-                        source = source,
-                        formScore = geometry.form.toFloat(),
-                        fitScore = geometry.fit?.toFloat(),
-                        headlineScore = unitScore.headline.toFloat(),
-                    ),
-                )
-            }
-
-            if (unitScores.isNotEmpty()) {
-                val avgHeadline = unitScores.map { it.score.headline }.average().roundToInt()
-                val avgForm = unitScores.map { it.score.form }.average().toFloat()
-                val fits = unitScores.mapNotNull { it.score.fit }
-                val avgFit = if (fits.isEmpty()) null else fits.average().toFloat()
-                _uiState.update {
-                    it.copy(
-                        lastScore = null,
-                        lastScoredCharacter = null,
-                        lastWordScores = unitScores.toList(),
-                        lastWordAverage = avgHeadline,
+            val headline = grade.score?.headline ?: grade.average
+            _uiState.update { live ->
+                val current = live.quiz
+                val result = if (current != null && current.runId == quiz?.runId && current.pending[key] == attempt) {
+                    current.copy(
+                        results = if (headline == null) current.results else current.results + (key to headline),
+                        incomplete = if (grade.incomplete) current.incomplete + key else current.incomplete,
+                        pending = if (grade.geometry == null) current.pending - key else current.pending,
                     )
-                }
-                // One word-level row carrying the average (keyed by the whole
-                // word string) — colors the Library word card.
-                persist(
-                    PracticeAttempt(
-                        character = word.kana,
-                        romaji = romaji,
-                        grade = grade,
-                        strokeCount = strokeCount,
-                        durationMs = durationMs,
-                        createdAt = createdAt,
-                        source = source,
-                        formScore = avgForm,
-                        fitScore = avgFit,
-                        headlineScore = avgHeadline.toFloat(),
-                    ),
+                } else current
+                if (attempt != scoreAttemptSeq || live.canvasClearKey != state.canvasClearKey) {
+                    live.copy(quiz = result)
+                } else live.copy(
+                    quiz = result, lastScore = grade.score, lastScoredCharacter = grade.score?.let { item.answer },
+                    lastWordScores = grade.units, lastWordAverage = grade.average,
+                    incompleteWord = grade.incomplete,
                 )
-                return
             }
+            if (grade.rows.isNotEmpty()) saveWriting(item, snapshot, mode, grade, attempt, quiz?.runId)
         }
-
-        // Not scored (scoring off, multi-copy sheet, or nothing attributable):
-        // clear any lingering feedback and record one plain word row.
-        _uiState.update {
-            it.copy(
-                lastScore = null,
-                lastScoredCharacter = null,
-                lastWordScores = null,
-                lastWordAverage = null,
-            )
-        }
-        persist(
-            PracticeAttempt(
-                character = word.kana,
-                romaji = romaji,
-                grade = grade,
-                strokeCount = strokeCount,
-                durationMs = durationMs,
-                createdAt = createdAt,
-                source = source,
-            ),
-        )
     }
 
-    /**
-     * Records one single-character practice attempt. **When grading is off
-     * (`ScoringMode.OFF`) nothing is recorded** — it's pure practice with no
-     * score to store. Otherwise it persists the attempt and computes its
-     * handwriting-quality score. Geometry is computed synchronously (instant, so
-     * [PracticeUiState.lastScore] updates immediately for advisory feedback) and
-     * the row is persisted right away with the form/fit dials — persistence is
-     * NEVER gated on recognition, which may be slow or (offline) never resolve.
-     * ML Kit recognition then runs fire-and-forget and refines only the
-     * on-screen headline for the latest attempt; it is NOT written back to the
-     * row, so the `recognition_score` column stays null (see
-     * [com.hive.hiragana.data.local.PracticeAttemptEntity]). Everything is
-     * snapshotted synchronously from the caller before the canvas clears; the
-     * Room insert never blocks the session (failures logged).
-     *
-     * Scoring never touches scheduling (advisory only) — the caller's SRS
-     * logic runs independently on the same grade.
-     */
-    private fun recordAttempt(
-        character: HiraganaCharacter,
-        grade: Grade,
-        session: DrawingSession,
-        source: PracticeSource,
-    ): CharacterScore? {
-        val createdAt = clock.millis()
-        val strokeCount = session.strokes.size
-        val durationMs = session.durationMillis()
-        val cell = pendingCellRect
-
-        val mode = _uiState.value.scoringMode
-        // Grading off = pure practice: nothing to score, so don't log the
-        // attempt at all (product decision — no point recording ungraded tries).
-        // SRS scheduling, done by the caller, is unaffected.
-        if (mode == ScoringMode.OFF) {
-            _uiState.update {
-                it.copy(
-                    lastScore = null,
-                    lastScoredCharacter = null,
-                    lastWordScores = null,
-                    lastWordAverage = null,
-                )
-            }
-            return null
-        }
-        val reference = character.strokeAnimations
-            .sortedBy { it.order }
-            .map { def -> def.points.map { Pt(it.x, it.y) } }
-            .filter { it.isNotEmpty() }
-        val userStrokes = session.strokes
-            .map { stroke -> stroke.points.map { Pt(it.x, it.y) } }
-            .filter { it.isNotEmpty() }
-        // Scoring only runs when ONE glyph was written ONCE: [cell] is non-null
-        // exactly when the ink was drawn in a single 1×1 guide cell (see
-        // CanvasState.lastCell). This excludes the multi-copy 2×2/3×3 layouts —
-        // where all copies' strokes flatten into one list and would score as a
-        // garbage stroke-count mismatch ("you drew 12 strokes") — and word
-        // sheets, while still covering the quiz (it forces PracticeLayout.SINGLE).
-        val scoreEnabled = mode != ScoringMode.OFF &&
-            reference.isNotEmpty() &&
-            userStrokes.isNotEmpty() &&
-            cell != null
-
-        fun persist(attempt: PracticeAttempt) {
-            viewModelScope.launch {
-                runCatching { practiceRepository.recordAttempt(attempt) }
-                    .onFailure { Log.w(TAG, "Failed to record attempt for ${character.id}", it) }
+    private fun saveWriting(
+        item: QuizItem,
+        snapshot: SubmittedInk,
+        mode: ScoringMode,
+        grade: WritingGrade,
+        attempt: Long,
+        runId: Long?,
+    ) {
+        // Saving and recognition overlap. Either can finish first. A failed
+        // refinement retries only the UPDATE, never the successful INSERT.
+        var rowId: Long? = null
+        var changed: Int? = null
+        fun persistRefinement() {
+            val id = rowId ?: return
+            val score = changed ?: return
+            storage("Couldn’t save the updated score for ${item.answer}.") {
+                practiceRepository.updateHeadline(id, score)
             }
         }
-
-        val base = PracticeAttempt(
-            character = character.character,
-            romaji = character.romaji,
-            grade = grade,
-            strokeCount = strokeCount,
-            durationMs = durationMs,
-            createdAt = createdAt,
-            source = source,
-        )
-
-        if (!scoreEnabled) {
-            _uiState.update {
-                it.copy(
-                    lastScore = null,
-                    lastScoredCharacter = null,
-                    lastWordScores = null,
-                    lastWordAverage = null,
-                )
-            }
-            persist(base)
-            return null
+        storage("Couldn’t save your writing for ${item.answer}.") {
+            rowId = practiceRepository.recordAttempts(grade.rows).singleOrNull()
+            persistRefinement()
         }
 
-        // Instant geometry feedback, then persist IMMEDIATELY with the
-        // geometry dials — persistence must never be gated on recognition,
-        // which may be slow or (offline) never resolve. Recognition is a
-        // best-effort refinement of the headline.
-        val geometry = GeometryScorer.score(userStrokes, reference, cell)
-        val score = CharacterScore.combine(geometry, null, mode)
-        _uiState.update {
-            it.copy(
-                lastScore = score,
-                lastScoredCharacter = character.character,
-                lastWordScores = null,
-                lastWordAverage = null,
-            )
+        val geometry = grade.geometry ?: return
+        val key = item.key
+        val strokes = snapshot.strokes.map { stroke ->
+            stroke.map { RecognizerStrokePoint(it.x, it.y, it.timestamp) }
         }
-
-        val recognizerStrokes = session.strokes
-            .map { stroke -> stroke.points.map { RecognizerStrokePoint(it.x, it.y, it.timestamp) } }
-            .filter { it.isNotEmpty() }
-        val target = character.character
-        val attemptId = ++scoreAttemptSeq
         viewModelScope.launch {
-            // Insert FIRST, carrying the geometry-only headline: the row must
-            // exist before anything can await the recognizer.
-            val rowId = runCatching {
-                practiceRepository.recordAttempt(
-                    base.copy(
-                        formScore = geometry.form.toFloat(),
-                        fitScore = geometry.fit?.toFloat(),
-                        headlineScore = score.headline.toFloat(),
-                    ),
-                )
-            }.onFailure {
-                Log.w(TAG, "Failed to record attempt for ${character.id}", it)
-            }.getOrNull()
-
-            val recognition = runCatching { handwritingRecognizer.recognize(recognizerStrokes, target) }
-                .getOrElse {
-                    Log.w(TAG, "Recognition failed for $target", it)
-                    RecognitionResult.UNAVAILABLE
-                }
-            val refined = CharacterScore.combine(geometry, recognition, mode)
-
-            // Only refine the CARD if this is STILL the latest scored attempt
-            // (not just the same glyph — Submit→Again→resubmit reuses the glyph)
-            // and its score is the one on screen. A stale recognition from an
-            // earlier attempt must not clobber the current one, nor flash onto
-            // the phase under a just-closed quiz (which clears lastScoredCharacter).
-            _uiState.update { s ->
-                if (attemptId == scoreAttemptSeq && s.lastScoredCharacter == target) {
-                    s.copy(lastScore = refined)
-                } else {
-                    s
-                }
+            val recognition = try {
+                withTimeoutOrNull(2_000L) { handwritingRecognizer.recognize(strokes, item.answer) }
+                    ?: RecognitionResult.UNAVAILABLE
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Recognition unavailable", e)
+                RecognitionResult.UNAVAILABLE
             }
-
-            // The ROW, by contrast, is refined unconditionally: it belongs to
-            // this attempt no matter what has since happened on screen, and it
-            // must end up holding the number the learner was shown so the
-            // Library cannot disagree with the feedback card.
-            if (rowId != null && refined.headline != score.headline) {
-                runCatching { practiceRepository.updateHeadline(rowId, refined.headline) }
-                    .onFailure { Log.w(TAG, "Failed to refine headline for $target", it) }
+            val refined = CharacterScore.combine(geometry, recognition, mode)
+            _uiState.update { live ->
+                val current = live.quiz
+                val result = if (current != null && current.runId == runId && current.pending[key] == attempt) {
+                    current.copy(results = current.results + (key to refined.headline), pending = current.pending - key)
+                } else current
+                val visible = attempt == scoreAttemptSeq && live.lastScoredCharacter == item.answer
+                live.copy(quiz = result, lastScore = if (visible) refined else live.lastScore)
+            }
+            if (refined.headline != grade.score?.headline) {
+                changed = refined.headline
+                persistRefinement()
             }
         }
-        // The synchronous geometry headline (recognition refines the live
-        // card asynchronously but the caller/summary uses this value).
-        return score
     }
 
-    /** Everything [startPractice] loads (deck + words). */
     private data class DeckLoad(
         val characters: List<HiraganaCharacter>,
         val allWords: List<VocabularyWord>,

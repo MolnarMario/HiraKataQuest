@@ -35,9 +35,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
@@ -51,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -63,72 +62,69 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hive.hiragana.domain.audio.VoiceStatus
 import com.hive.hiragana.domain.model.CharacterForm
 import com.hive.hiragana.domain.model.HiraganaCharacter
+import com.hive.hiragana.domain.model.KanaAnswerMatch
 import com.hive.hiragana.domain.model.PracticeLayout
 import com.hive.hiragana.domain.model.PracticeSet
 import com.hive.hiragana.domain.model.PracticeSetType
 import com.hive.hiragana.domain.model.PrintDivergence
+import com.hive.hiragana.domain.model.RomajiMatch
 import com.hive.hiragana.domain.model.Script
-import com.hive.hiragana.domain.model.StreakEncouragement
+import com.hive.hiragana.domain.model.SpecialKana
 import com.hive.hiragana.domain.scoring.CharacterScore
 import com.hive.hiragana.domain.scoring.ScoringMode
 import com.hive.hiragana.domain.scoring.WordUnitScore
 import com.hive.hiragana.drawing.canvas.BrushEffect
 import com.hive.hiragana.drawing.canvas.CanvasState
-import com.hive.hiragana.domain.audio.VoiceStatus
 import com.hive.hiragana.presentation.components.AnimatedStrokePreview
 import com.hive.hiragana.presentation.components.AnnounceVerdict
 import com.hive.hiragana.presentation.components.AutoShrinkText
 import com.hive.hiragana.presentation.components.ChoiceRow
 import com.hive.hiragana.presentation.components.CustomMnemonicStore
 import com.hive.hiragana.presentation.components.KanjiBadge
+import com.hive.hiragana.presentation.components.MissedChoice
 import com.hive.hiragana.presentation.components.MnemonicBadge
 import com.hive.hiragana.presentation.components.MnemonicHintButton
 import com.hive.hiragana.presentation.components.MultipleChoiceOptionsGrid
 import com.hive.hiragana.presentation.components.MultipleChoiceRowHeight
+import com.hive.hiragana.presentation.components.PrintDivergenceBadge
+import com.hive.hiragana.presentation.components.PrintFontFamily
+import com.hive.hiragana.presentation.components.PronunciationButton
+import com.hive.hiragana.presentation.components.ScoreFeedbackCard
 import com.hive.hiragana.presentation.components.SettingsSwitchRow
-import com.hive.hiragana.presentation.components.MissedChoice
+import com.hive.hiragana.presentation.components.SpecialKanaBadge
 import com.hive.hiragana.presentation.components.SpentOptionRows
 import com.hive.hiragana.presentation.components.StudyProgressBar
-import com.hive.hiragana.presentation.components.confirmHaptic
-import com.hive.hiragana.presentation.components.mainActionColors
-import com.hive.hiragana.presentation.components.qualityBand
-import com.hive.hiragana.presentation.components.PronunciationButton
-import com.hive.hiragana.presentation.components.fontScaleFraction
-import com.hive.hiragana.presentation.components.rejectHaptic
-import com.hive.hiragana.presentation.components.toNonScalingSp
-import com.hive.hiragana.presentation.components.PrintDivergenceBadge
-import com.hive.hiragana.presentation.components.SpecialKanaBadge
-import com.hive.hiragana.presentation.components.PrintFontFamily
-import kotlin.random.Random
-import com.hive.hiragana.presentation.components.ScoreFeedbackCard
 import com.hive.hiragana.presentation.components.TracingCanvas
 import com.hive.hiragana.presentation.components.WordAverageCard
 import com.hive.hiragana.presentation.components.WordCoachingList
 import com.hive.hiragana.presentation.components.WordCoachingMinHeight
 import com.hive.hiragana.presentation.components.WordScoreChips
-import com.hive.hiragana.presentation.components.rememberWordChipStripHeight
 import com.hive.hiragana.presentation.components.WordStrokePreview
+import com.hive.hiragana.presentation.components.confirmHaptic
+import com.hive.hiragana.presentation.components.fontScaleFraction
+import com.hive.hiragana.presentation.components.mainActionColors
+import com.hive.hiragana.presentation.components.rejectHaptic
+import com.hive.hiragana.presentation.components.rememberWordChipStripHeight
+import com.hive.hiragana.presentation.components.toNonScalingSp
 import com.hive.hiragana.presentation.theme.LocalKanaColors
 import com.hive.hiragana.presentation.theme.correctColor
-import kotlin.math.roundToInt
-import com.hive.hiragana.domain.model.KanaAnswerMatch
-import com.hive.hiragana.domain.model.RomajiMatch
-import com.hive.hiragana.domain.model.SpecialKana
 import com.hive.hiragana.presentation.viewmodels.QuizKind
 import com.hive.hiragana.presentation.viewmodels.QuizStage
 import com.hive.hiragana.presentation.viewmodels.QuizState
 import com.hive.hiragana.presentation.viewmodels.ReadingAnswerStyle
 import com.hive.hiragana.presentation.viewmodels.ReadingDirection
 import com.hive.hiragana.presentation.viewmodels.WordQuizItem
+import com.hive.hiragana.presentation.viewmodels.recallPrompt
+import kotlin.random.Random
 import kotlinx.coroutines.delay
 
 /**
@@ -167,6 +163,7 @@ fun QuizScreen(
     onAdvance: () -> Unit,
     onBack: () -> Unit,
     onQuizAgain: () -> Unit,
+    modifier: Modifier = Modifier,
     onRetryWrong: () -> Unit = {},
     onRetryBelowScore: (Int) -> Unit = {},
     onClose: () -> Unit,
@@ -211,7 +208,6 @@ fun QuizScreen(
     // Pronunciation (device TTS).
     onSpeak: (String) -> Unit = {},
     ttsStatus: VoiceStatus = VoiceStatus.UNAVAILABLE,
-    modifier: Modifier = Modifier,
 ) {
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -334,7 +330,7 @@ private fun quizCountOptions(deckSize: Int): List<Int> =
     (listOf(5, 10, 20).filter { it < deckSize } + deckSize).distinct()
 
 /** Formats a stopwatch duration as m:ss (minutes not zero-padded). */
-private fun formatQuizTime(millis: Long): String {
+internal fun formatQuizTime(millis: Long): String {
     val totalSec = (millis / 1000).coerceAtLeast(0)
     return "%d:%02d".format(totalSec / 60, totalSec % 60)
 }
@@ -342,19 +338,17 @@ private fun formatQuizTime(millis: Long): String {
 /**
  * A running-quiz stopwatch pill. Renders nothing unless the timer was enabled at
  * setup. While the quiz is RUNNING ([QuizState.elapsedMillis] still null) it
- * ticks once a second off the wall clock ([QuizState.startedAtMillis] is set
- * from the same [java.time.Clock] default zone, so the two agree); once the quiz
- * finishes it shows the frozen total the view model captured.
+ * ticks once a second using the same monotonic time source as the frozen total.
  */
 @Composable
 private fun QuizTimerChip(quiz: QuizState, modifier: Modifier = Modifier) {
     if (!quiz.timerEnabled) return
     val start = quiz.startedAtMillis ?: return
     val running = quiz.elapsedMillis == null
-    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    var now by remember { mutableLongStateOf(quiz.elapsedTime()) }
     LaunchedEffect(running, start) {
         while (running) {
-            now = System.currentTimeMillis()
+            now = quiz.elapsedTime()
             delay(1000)
         }
     }
@@ -808,7 +802,7 @@ private fun ReadingQuizRunning(
         }
     }
     val meaningOptions = remember(quiz.index) {
-        readingOptions(current.subtitle.orEmpty(), quiz.items.mapNotNull { it.subtitle }, quiz.index + 7)
+        readingOptions(current.subtitle.orEmpty(), quiz.options.meanings, quiz.index + 7)
     }
 
     val view = LocalView.current
@@ -919,10 +913,10 @@ private fun ReadingQuizRunning(
                         // spaced reading ("ko o hi i") to one line, and the
                         // parent Box centres whatever width it settles on (its
                         // own textAlign can't — the inner Text wraps content).
-                        val promptSize = (this@BoxWithConstraints.maxHeight * 0.34f)
+                        val promptSize = (this.maxHeight * 0.34f)
                             .coerceIn(28.dp, 96.dp)
                         AutoShrinkText(
-                            text = readingAnswer,
+                            text = current.recallPrompt,
                             style = MaterialTheme.typography.displayMedium.copy(
                                 fontSize = promptSize.toNonScalingSp(),
                                 lineHeight = (promptSize * 1.2f).toNonScalingSp(),
@@ -1496,7 +1490,7 @@ private fun QuizRunning(
                     // 20sp) rather than ellipsizing — a long word's romaji must
                     // stay fully readable at any font scale.
                     AutoShrinkText(
-                        text = current.prompt,
+                        text = current.recallPrompt,
                         style = MaterialTheme.typography.displaySmall,
                         minFontSize = 20.sp,
                         color = MaterialTheme.colorScheme.onBackground,
@@ -1637,6 +1631,7 @@ private fun QuizRunning(
                 .weight(0.68f),
         ) {
             TracingCanvas(
+                inputEnabled = !quiz.submitted,
                 canvasState = canvasState,
                 characters = current.glyphs,
                 showGrid = quiz.showGrid,
@@ -1685,6 +1680,9 @@ private fun QuizRunning(
                 footerHeight = if (isWord) 44.dp else 0.dp,
                 footer = {
                     if (quiz.submitted && lastWordScores != null) {
+                        if (lastWordAverage == null) {
+                            Text(if (current.key in quiz.incomplete) "Incomplete · ${lastWordScores.size} scored" else "Reference unavailable")
+                        }
                         lastWordAverage?.let { avg ->
                             WordAverageCard(
                                 average = avg,
@@ -1783,435 +1781,5 @@ private fun QuizRunning(
                 TextButton(onClick = { showExitConfirm = false }) { Text("Cancel") }
             },
         )
-    }
-}
-
-/** The reading summary's result line, e.g. "1 correct · 3 wrong · 1 skipped". */
-internal fun readingResultLine(correct: Int, wrong: Int, skipped: Int): String =
-    "$correct correct · $wrong wrong" + if (skipped > 0) " · $skipped skipped" else ""
-
-/** The reading summary's retake button: it re-asks skipped items too, so it says so. */
-internal fun retakeLabel(missed: Int, skipped: Int): String = when {
-    skipped == 0 -> "Retake missed ($missed)"
-    missed == 0 -> "Retake skipped ($skipped)"
-    else -> "Retake missed and skipped (${missed + skipped})"
-}
-
-@Composable
-private fun QuizSummary(
-    quiz: QuizState,
-    onQuizAgain: () -> Unit,
-    onRetryWrong: () -> Unit,
-    onRetryBelowScore: (Int) -> Unit,
-    onClose: () -> Unit,
-    onSpeak: (String) -> Unit = {},
-    ttsStatus: VoiceStatus = VoiceStatus.UNAVAILABLE,
-    unitCharactersFor: (String) -> List<HiraganaCharacter> = { emptyList() },
-    mnemonicsEnabled: Boolean = true,
-    mnemonicChoices: Map<String, String> = emptyMap(),
-    onChooseMnemonic: (String, String?) -> Unit = { _, _ -> },
-    customMnemonics: CustomMnemonicStore = CustomMnemonicStore(),
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Card {
-            Column(
-                modifier = Modifier
-                    .padding(28.dp)
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                // Reading-summary group order (hoisted so rememberSaveable is
-                // called unconditionally): true = Wrong→Skipped→Correct.
-                var wrongFirst by rememberSaveable { mutableStateOf(true) }
-                // Writing-summary sort order + the "retake under a score" cutoff,
-                // hoisted for the same reason (called on every summary, used only
-                // in the writing branch). true = lowest score first (needs work).
-                var lowScoreFirst by rememberSaveable { mutableStateOf(true) }
-                var retakeThreshold by rememberSaveable { mutableStateOf(80) }
-                Text(
-                    text = "Quiz complete",
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                // "answered" counts items actually submitted (regardless of
-                // whether scoring produced a headline — e.g. ScoringMode.OFF);
-                // "scored" backs the writing average and excludes the unscored.
-                val reading = quiz.kind == QuizKind.READING
-                val answered = quiz.items.count { it.key in quiz.submittedKeys }
-                val scored = quiz.items.mapNotNull { quiz.results[it.key] }
-                Text(
-                    text = when {
-                        answered == 0 -> "You skipped every item"
-                        // Reading is pass/fail: a result of 100 means correct.
-                        reading -> readingResultLine(
-                            correct = scored.count { it >= 100 },
-                            wrong = scored.count { it < 100 },
-                            skipped = quiz.items.size - scored.size,
-                        )
-                        scored.isNotEmpty() ->
-                            "Wrote $answered of ${quiz.items.size} · average ${scored.average().roundToInt()}"
-                        else -> "Wrote $answered of ${quiz.items.size}"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
-                )
-                if (quiz.timerEnabled && quiz.elapsedMillis != null) {
-                    Text(
-                        text = "Total time ${formatQuizTime(quiz.elapsedMillis)}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (reading) {
-                    // Group the results by outcome so wrong/skipped/correct
-                    // aren't scattered through the list. One tap flips the group
-                    // order between Wrong→Skipped→Correct and Correct→Skipped→
-                    // Wrong (alphabetical by outcome, Skipped always the middle).
-                    // Session-local, like the Library's list sort.
-                    val correct = quiz.items.filter { quiz.results[it.key] == 100 }
-                    val wrong = quiz.items.filter { quiz.results[it.key] == 0 }
-                    val skipped = quiz.items.filter { it.key !in quiz.results }
-                    val groups = if (wrongFirst) {
-                        listOf("Wrong" to wrong, "Skipped" to skipped, "Correct" to correct)
-                    } else {
-                        listOf("Correct" to correct, "Skipped" to skipped, "Wrong" to wrong)
-                    }
-                    // A "needs work first" sort is meaningless with nothing to
-                    // review, so a mistake-free set swaps the toggle for a hype
-                    // line instead (scaled by how many were gotten right, the
-                    // same escalating-tier idea as the live streak lines).
-                    if (wrong.isEmpty()) {
-                        if (correct.isNotEmpty()) {
-                            val perfectMessage = remember(correct.size) {
-                                StreakEncouragement.perfectSetMessage(correct.size)
-                            }
-                            Text(
-                                // A skipped item means the set wasn't perfect.
-                                text = if (skipped.isEmpty()) {
-                                    perfectMessage
-                                } else {
-                                    "All answered items correct"
-                                },
-                                textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = correctColor(LocalKanaColors.current.isDark),
-                            )
-                        }
-                    } else {
-                        TextButton(onClick = { wrongFirst = !wrongFirst }) {
-                            Text(if (wrongFirst) "Sorted: needs work first" else "Sorted: correct first")
-                        }
-                    }
-                    groups.forEach { (label, items) ->
-                        if (items.isNotEmpty()) {
-                            Text(
-                                text = "$label · ${items.size}",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = when (label) {
-                                    "Correct" -> correctColor(LocalKanaColors.current.isDark)
-                                    "Wrong" -> MaterialTheme.colorScheme.error
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            items.forEach { item ->
-                                ReadingSummaryRow(
-                                    item = item,
-                                    onSpeak = onSpeak,
-                                    ttsStatus = ttsStatus,
-                                    unitCharacters = unitCharactersFor(item.answer),
-                                    mnemonicsEnabled = mnemonicsEnabled,
-                                    mnemonicChoices = mnemonicChoices,
-                                    onChooseMnemonic = onChooseMnemonic,
-                                    customMnemonics = customMnemonics,
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    // Sort the written items by their score so the ones that need
-                    // work group together. Unscored items (skipped, or under
-                    // ScoringMode.OFF) have no score to rank, so they always sink
-                    // to the end regardless of direction. Session-local, like the
-                    // reading group order and the Library's list sort.
-                    val (scoredItems, unscoredItems) =
-                        quiz.items.partition { quiz.results[it.key] != null }
-                    val orderedScored = if (lowScoreFirst) {
-                        scoredItems.sortedBy { quiz.results[it.key] }
-                    } else {
-                        scoredItems.sortedByDescending { quiz.results[it.key] }
-                    }
-                    val orderedItems = orderedScored + unscoredItems
-                    if (scoredItems.size > 1) {
-                        TextButton(onClick = { lowScoreFirst = !lowScoreFirst }) {
-                            Text(
-                                if (lowScoreFirst) {
-                                    "Sorted: lowest score first"
-                                } else {
-                                    "Sorted: highest score first"
-                                },
-                            )
-                        }
-                    }
-                    orderedItems.forEach { item ->
-                        val score = quiz.results[item.key]
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = item.answer,
-                                style = MaterialTheme.typography.titleLarge,
-                            )
-                            Text(
-                                text = item.prompt,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            PronunciationButton(
-                                glyph = item.answer,
-                                status = ttsStatus,
-                                onSpeak = onSpeak,
-                            )
-                            // Writing shows the numeric quality score in the
-                            // score card's band color. "Not scored" is an item
-                            // done with scoring off; "Skipped" one left blank.
-                            val wasAnswered = item.key in quiz.submittedKeys
-                            Text(
-                                text = when {
-                                    score == null -> if (wasAnswered) "Not scored" else "Skipped"
-                                    else -> score.toString()
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (score == null) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    qualityBand(score, LocalKanaColors.current.isDark).content
-                                },
-                            )
-                        }
-                    }
-                }
-                // Drill just what wasn't answered correctly (wrong + skipped).
-                // Hidden on a perfect round and for writing quizzes.
-                if (reading) {
-                    val skippedCount = quiz.items.count { it.key !in quiz.results }
-                    val missedCount = quiz.items.count { quiz.results[it.key] != 100 } - skippedCount
-                    if (missedCount + skippedCount > 0) {
-                        Button(
-                            onClick = onRetryWrong,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = retakeLabel(missedCount, skippedCount),
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-                } else {
-                    // Writing: retake every item that scored below a cutoff the
-                    // learner sets here (default 80, stepped elegantly). Only
-                    // meaningful once something was actually scored — hidden when
-                    // scoring produced no headlines (e.g. ScoringMode.OFF).
-                    if (scored.isNotEmpty()) {
-                        val isWordQuiz = quiz.items.firstOrNull() is WordQuizItem
-                        val underCount = quiz.items.count { item ->
-                            val s = quiz.results[item.key]
-                            s != null && s < retakeThreshold
-                        }
-                        Text(
-                            text = "Retake the ones that need work",
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text(
-                            text = "Set a target score. You'll re-take every item " +
-                                "you scored below it.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        QuizScoreThresholdStepper(
-                            value = retakeThreshold,
-                            onValueChange = { retakeThreshold = it },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        val noun = when {
-                            underCount == 1 && isWordQuiz -> "word"
-                            isWordQuiz -> "words"
-                            underCount == 1 -> "character"
-                            else -> "characters"
-                        }
-                        Button(
-                            onClick = { onRetryBelowScore(retakeThreshold) },
-                            enabled = underCount > 0,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = if (underCount > 0) {
-                                    "Retake $underCount $noun under $retakeThreshold"
-                                } else {
-                                    "Nothing under $retakeThreshold"
-                                },
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-                }
-                OutlinedButton(
-                    onClick = onQuizAgain,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Quiz again")
-                }
-                TextButton(
-                    onClick = onClose,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Done")
-                }
-            }
-        }
-    }
-}
-
-/**
- * One reading-summary row: glyph + reading, then the mnemonic-info icon and the
- * audio button in FIXED-width trailing slots so those icons line up in a
- * vertical column across rows — the mnemonic slot renders nothing for kana
- * without a mnemonic and the audio slot nothing for a silent mark, but the
- * reserved width keeps the alignment either way. The outcome (Correct/Wrong/
- * Skipped) is stated by the section header above, so no variable-width result
- * label is needed on the row.
- */
-@Composable
-private fun ReadingSummaryRow(
-    item: com.hive.hiragana.presentation.viewmodels.QuizItem,
-    onSpeak: (String) -> Unit,
-    ttsStatus: VoiceStatus,
-    unitCharacters: List<HiraganaCharacter>,
-    mnemonicsEnabled: Boolean,
-    mnemonicChoices: Map<String, String>,
-    onChooseMnemonic: (String, String?) -> Unit,
-    customMnemonics: CustomMnemonicStore,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = item.answer,
-            style = MaterialTheme.typography.titleLarge.copy(fontFamily = PrintFontFamily),
-        )
-        Text(
-            text = SpecialKana.readingLabel(item.answer) ?: item.prompt,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 12.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-            if (mnemonicsEnabled) {
-                MnemonicBadge(
-                    unitCharacters = unitCharacters,
-                    mnemonicChoices = mnemonicChoices,
-                    onChoose = onChooseMnemonic,
-                    customs = customMnemonics,
-                    iconOnly = true,
-                )
-            }
-        }
-        Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-            PronunciationButton(
-                glyph = item.answer,
-                status = ttsStatus,
-                onSpeak = onSpeak,
-            )
-        }
-    }
-}
-
-/**
- * Score-cutoff editor for the writing summary's "retake the ones that need
- * work" button: a numeric box flanked by −/+ steppers, with the 70 and 90
- * quick picks together on the row below, all centered. Clamps to 1..99 (a whole
- * number under a perfect 100) and snaps the box back.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun QuizScoreThresholdStepper(
-    value: Int,
-    onValueChange: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    fun clamp(n: Int) = n.coerceIn(1, 99)
-    var text by remember { mutableStateOf(value.toString()) }
-    LaunchedEffect(value) {
-        if (text.toIntOrNull() != value) text = value.toString()
-    }
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FilledTonalIconButton(
-                onClick = { onValueChange(clamp(value - 1)) },
-                enabled = value > 1,
-            ) {
-                Text(text = "−", style = MaterialTheme.typography.titleMedium)
-            }
-            OutlinedTextField(
-                value = text,
-                onValueChange = { new ->
-                    if (new.length <= 2 && new.all { it.isDigit() }) {
-                        val n = new.toIntOrNull()
-                        if (n == null) {
-                            text = new // allow a transient empty field
-                        } else {
-                            // Clamp on input so the box always shows the value in
-                            // effect, even when the clamp lands on the current one.
-                            val clamped = clamp(n)
-                            text = clamped.toString()
-                            onValueChange(clamped)
-                        }
-                    }
-                },
-                modifier = Modifier.width(72.dp * fontScaleFraction()),
-                textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-            )
-            FilledTonalIconButton(
-                onClick = { onValueChange(clamp(value + 1)) },
-                enabled = value < 99,
-            ) {
-                Text(text = "+", style = MaterialTheme.typography.titleMedium)
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(70, 90).forEach { pick ->
-                FilterChip(
-                    selected = value == pick,
-                    onClick = { onValueChange(pick) },
-                    label = { Text("$pick") },
-                )
-            }
-        }
     }
 }

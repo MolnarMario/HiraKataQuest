@@ -90,9 +90,9 @@ fun OpeningScreen(
     // き for the Writing card, drawn from its strokes. The Reading card prints
     // the same kana, so the two cards differ by skill and not by script.
     handwrittenSpecimen: HiraganaCharacter?,
+    modifier: Modifier = Modifier,
     beginnerMode: Boolean = false,
     onSetBeginnerMode: (Boolean) -> Unit = {},
-    modifier: Modifier = Modifier,
 ) {
     Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(modifier = Modifier.fillMaxSize()) {

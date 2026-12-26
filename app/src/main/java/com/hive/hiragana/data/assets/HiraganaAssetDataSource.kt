@@ -1,5 +1,7 @@
 package com.hive.hiragana.data.assets
 
+import java.nio.ByteBuffer
+import java.util.Base64
 import android.content.res.AssetManager
 import android.util.Log
 import com.hive.hiragana.domain.model.HiraganaCharacter
@@ -39,10 +41,26 @@ import org.json.JSONObject
 class HiraganaAssetDataSource(private val assetManager: AssetManager) {
 
     suspend fun loadCharacters(): List<HiraganaCharacter> = withContext(Dispatchers.IO) {
-        Script.entries.flatMap { script -> loadCharactersForScript(script) }
+        Script.entries.flatMap { script ->
+            try {
+                loadCatalog(script)
+            } catch (error: Exception) {
+                Log.w(TAG, "Reading individual ${script.key} character files", error)
+                loadCharactersForScript(script)
+            }
+        }
     }
 
-    private fun loadCharactersForScript(script: Script): List<HiraganaCharacter> =
+    internal fun loadCatalog(script: Script): List<HiraganaCharacter> {
+        val entries = JSONArray(readAsset("${script.key}-catalog.json"))
+        require(entries.length() > 0)
+        return List(entries.length()) { i ->
+            val entry = entries.getJSONObject(i)
+            parseCharacter(entry, entry.getString("id"), script, packed = true)
+        }
+    }
+
+    internal fun loadCharactersForScript(script: Script): List<HiraganaCharacter> =
         runCatching {
             val index = JSONObject(readAsset("${script.key}/index.json"))
             val files = index.getJSONArray("characters")
@@ -127,7 +145,12 @@ class HiraganaAssetDataSource(private val assetManager: AssetManager) {
     private fun readAsset(path: String): String =
         assetManager.open(path).bufferedReader().use { it.readText() }
 
-    private fun parseCharacter(json: JSONObject, id: String, script: Script): HiraganaCharacter {
+    private fun parseCharacter(
+        json: JSONObject,
+        id: String,
+        script: Script,
+        packed: Boolean = false,
+    ): HiraganaCharacter {
         val character = json.getString("character")
         val strokesJson = json.getJSONArray("strokes")
         val strokes = buildList {
@@ -142,7 +165,11 @@ class HiraganaAssetDataSource(private val assetManager: AssetManager) {
             strokeImage = json.optString("strokeImage"),
             strokes = strokes,
             viewBox = json.optDouble("viewBox", 100.0).toFloat(),
-            strokeAnimations = parseStrokeAnimations(json, character, strokes.size),
+            strokeAnimations = if (packed) {
+                val frames = json.getJSONArray("frames")
+                require(frames.length() == strokes.size)
+                List(frames.length()) { i -> StrokeDefinition(i + 1, PackedFrames(frames.getString(i))) }
+            } else parseStrokeAnimations(json, character, strokes.size),
             script = script,
         )
     }
@@ -223,4 +250,19 @@ class HiraganaAssetDataSource(private val assetManager: AssetManager) {
     private companion object {
         const val TAG = "HiraganaAssets"
     }
+}
+
+/** Each frame is two big-endian floats and a millisecond long. Decode once,
+ * when a guide, demonstration or scorer actually requests the points. */
+private class PackedFrames(encoded: String) : AbstractList<StrokeFrame>() {
+    private val bytes = Base64.getDecoder().decode(encoded)
+    init {
+        require(bytes.isNotEmpty() && bytes.size % 16 == 0)
+    }
+    override val size = bytes.size / 16
+    private val points by lazy {
+        val buffer = ByteBuffer.wrap(bytes)
+        List(size) { StrokeFrame(buffer.float, buffer.float, buffer.long) }
+    }
+    override fun get(index: Int) = points[index]
 }

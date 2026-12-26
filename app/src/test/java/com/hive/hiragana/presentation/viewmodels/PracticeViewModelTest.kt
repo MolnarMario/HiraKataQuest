@@ -1,5 +1,10 @@
 package com.hive.hiragana.presentation.viewmodels
 
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.advanceTimeBy
+import com.hive.hiragana.domain.update.UpdateHandoffException
+import com.hive.hiragana.domain.update.UpdateState
+import com.hive.hiragana.domain.model.DefaultSetSpec
 import com.hive.hiragana.domain.audio.PronunciationPlayer
 import com.hive.hiragana.domain.audio.VoiceStatus
 import com.hive.hiragana.domain.model.AppMode
@@ -141,6 +146,8 @@ class PracticeViewModelTest {
     private fun buildViewModel(
         characters: List<HiraganaCharacter> = deck(),
         recognizer: HandwritingRecognizer = FakeRecognizer(),
+        updater: AppUpdater = FakeAppUpdater(),
+        grading: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Main.immediate,
         settings: FakeSettingsRepository = FakeSettingsRepository(),
         practiceRepository: FakePracticeRepository = FakePracticeRepository(),
         practiceSetRepository: FakePracticeSetRepository = FakePracticeSetRepository(),
@@ -156,7 +163,9 @@ class PracticeViewModelTest {
         readingProgressRepository = readingProgressRepository,
         handwritingRecognizer = recognizer,
         ttsPlayer = ttsPlayer,
-        appUpdater = FakeAppUpdater(),
+        appUpdater = updater,
+        elapsedTime = { dispatcher.scheduler.currentTime },
+        scoringDispatcher = grading,
         clock = fixedClock,
     )
 
@@ -1089,7 +1098,7 @@ class PracticeViewModelTest {
 
     /**
      * On first launch (the seed latch is off) the built-in default practice
-     * sets are seeded into the library and the latch flips on.
+     * sets are seeded into the library in Room.
      */
     @Test
     fun `default sets seed once on first launch`() = runTest(dispatcher) {
@@ -1099,7 +1108,7 @@ class PracticeViewModelTest {
         advanceUntilIdle()
 
         assertTrue(vm.uiState.value.practiceSets.isNotEmpty())
-        assertTrue(settings.seededDefaults)
+        assertFalse(settings.seededDefaults) // Room owns new seed markers.
     }
 
     /**
@@ -1427,6 +1436,264 @@ class PracticeViewModelTest {
 
     // ---- fakes -----------------------------------------------------------
 
+    @Test
+    fun `one unit words share one row and repeated units keep separate rows`() = runTest(dispatcher) {
+        val history = FakePracticeRepository()
+        val vm = buildViewModel(characters = listOf(character("te", "て", 1)), practiceRepository = history)
+        advanceUntilIdle()
+        vm.practiceWord(VocabularyWord.fromKana("て", "hand"))
+        vm.freeSubmit(inkSession(), cell(), listOf(cell()))
+        advanceUntilIdle()
+        assertEquals(listOf("て"), history.recorded.map { it.character })
+        vm.practiceWord(VocabularyWord.fromKana("てて", "test"))
+        vm.freeSubmit(wordSession(), cell(), twoCells())
+        advanceUntilIdle()
+        assertEquals(listOf("て", "て", "て", "てて"), history.recorded.map { it.character })
+    }
+
+    @Test
+    fun `incomplete word is retried and only written cells enter history`() = runTest(dispatcher) {
+        val history = FakePracticeRepository()
+        val word = VocabularyWord.fromKana("あいあ", "test")
+        val sets = FakePracticeSetRepository()
+        val id = sets.createSet("Words", PracticeSetType.WORDS, Script.HIRAGANA, listOf(word.kana))
+        val vm = buildViewModel(words = listOf(word), practiceRepository = history, practiceSetRepository = sets)
+        advanceUntilIdle()
+        vm.openQuiz(id)
+        vm.startQuiz()
+        vm.quizSubmit(inkSession(), cell(), twoCells() + CellRect(240f, 0f, 109f))
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.incompleteWord)
+        assertNull(vm.uiState.value.lastWordAverage)
+        assertEquals(listOf("あ"), history.recorded.map { it.character })
+        vm.quizAdvance()
+        vm.retryBelowScore(80)
+        assertEquals(word.kana, vm.uiState.value.quiz!!.current!!.answer)
+        assertEquals(QuizStage.RUNNING, vm.uiState.value.quiz!!.stage)
+    }
+
+    @Test
+    fun `a missing reference does not count as a blank cell`() = runTest(dispatcher) {
+        val vm = buildViewModel(characters = deck().take(1))
+        advanceUntilIdle()
+        vm.practiceWord(aiWord())
+        vm.freeSubmit(wordSession(), cell(), twoCells())
+        assertFalse(vm.uiState.value.incompleteWord)
+        assertNull(vm.uiState.value.lastWordAverage)
+        assertEquals(1, vm.uiState.value.lastWordScores!!.size)
+    }
+
+    @Test
+    fun `recognition after next and finish refines only the matching result and retake`() = runTest(dispatcher) {
+        val recognizer = ControllableRecognizer()
+        val history = FakePracticeRepository()
+        val vm = buildViewModel(recognizer = recognizer, practiceRepository = history)
+        runCurrent()
+        vm.openQuiz()
+        vm.startQuiz()
+        val first = vm.uiState.value.quiz!!.current!!
+        vm.quizSubmit(inkSession(), cell())
+        vm.quizAdvance()
+        val last = vm.uiState.value.quiz!!.current!!
+        vm.quizSubmit(inkSession(), cell())
+        runCurrent()
+        recognizer.complete(first.answer, RecognitionResult(false, null, "other"))
+        runCurrent()
+        assertTrue(vm.uiState.value.quiz!!.results.getValue(first.key) < 80)
+        assertTrue(vm.uiState.value.lastScore!!.headline >= 80)
+        vm.quizAdvance()
+        vm.retryBelowScore(80)
+        assertEquals(QuizStage.SUMMARY, vm.uiState.value.quiz!!.stage)
+        recognizer.complete(last.answer, RecognitionResult(false, null, "other"))
+        runCurrent()
+        val summary = vm.uiState.value.quiz!!
+        assertTrue(summary.pending.isEmpty())
+        assertEquals(history.recorded.map { it.headlineScore!!.toInt() }, summary.items.map { summary.results[it.key] })
+        vm.retryBelowScore(80)
+        assertEquals(2, vm.uiState.value.quiz!!.items.size)
+        assertEquals(QuizStage.RUNNING, vm.uiState.value.quiz!!.stage)
+    }
+
+    @Test
+    fun `timeout finalizes geometry before a second run with the same glyph`() = runTest(dispatcher) {
+        val recognizer = ControllableRecognizer()
+        val vm = buildViewModel(characters = deck().take(1), recognizer = recognizer)
+        runCurrent()
+        vm.openQuiz()
+        vm.startQuiz()
+        vm.quizSubmit(inkSession(), cell())
+        vm.quizAdvance()
+        advanceTimeBy(2001)
+        assertTrue(vm.uiState.value.quiz!!.pending.isEmpty())
+        vm.startQuiz()
+        recognizer.complete("あ", RecognitionResult(false, null, "other"))
+        runCurrent()
+        assertTrue(vm.uiState.value.quiz!!.results.isEmpty())
+        assertNull(vm.uiState.value.lastScore)
+    }
+
+    @Test
+    fun `displayed mastery controls generation even with high form and reading`() = runTest(dispatcher) {
+        val summaries = listOf(
+            CharacterScoreSummary("あ", 1, 90, 90, null, null, 63),
+            CharacterScoreSummary("い", 1, 90, 90, null, null, 85),
+        )
+        val vm = buildViewModel(
+            practiceRepository = FakePracticeRepository(summaries = summaries),
+            words = listOf(aiWord(), VocabularyWord.fromKana("いい", "good")),
+            readingProgressRepository = FakeReadingProgressRepository(
+                summaries.map { ReadingProgress(it.character, 1, 1, 0, 0) },
+            ),
+        )
+        advanceUntilIdle()
+        vm.generateStrongKanaWordSet()
+        advanceUntilIdle()
+        assertEquals(listOf("いい"), vm.uiState.value.practiceSets.single().members)
+    }
+
+    @Test
+    fun `a large word set keeps flashcard order and every alternative for one question`() = runTest(dispatcher) {
+        val words = List(600) { index ->
+            val kana = index.toString(3).padStart(6, '0').map { "あいう"[it - '0'] }.joinToString("")
+            VocabularyWord.fromKana(kana, "word $index")
+        }
+        val sets = FakePracticeSetRepository()
+        val members = words.map { it.kana }.reversed()
+        val id = sets.createSet("Words", PracticeSetType.WORDS, Script.HIRAGANA, members)
+        val vm = buildViewModel(
+            characters = deck() + character("u", "う", 3),
+            words = words, practiceSetRepository = sets,
+        )
+        advanceUntilIdle()
+        vm.openReadingFlashcardsForSet(id)
+        assertEquals(members, vm.uiState.value.readingFlashcard!!.cards.map { it.glyph })
+        vm.closeReadingFlashcards()
+        vm.openQuiz(id, QuizKind.READING)
+        vm.setQuizCount(1)
+        vm.setReadingTestMeaning(true)
+        vm.startQuiz()
+        val quiz = vm.uiState.value.quiz!!
+        assertEquals(1, quiz.items.size)
+        assertEquals(members.toSet(), quiz.options.glyphs.toSet())
+        assertEquals(words.map { it.meaning }.toSet(), quiz.options.meanings.toSet())
+        assertEquals(words.size, quiz.options.readings.size)
+    }
+
+    @Test
+    fun `one member set keeps alternatives across a timed retry and resets streak`() = runTest(dispatcher) {
+        val sets = FakePracticeSetRepository()
+        val id = sets.createSet("Words", PracticeSetType.WORDS, Script.HIRAGANA, listOf("あい"))
+        val vm = buildViewModel(words = listOf(aiWord(), VocabularyWord.fromKana("いい", "good")), practiceSetRepository = sets)
+        advanceUntilIdle()
+        vm.openReadingFlashcardsForSet(id)
+        assertEquals(2, vm.uiState.value.readingFlashcard!!.options.readings.size)
+        vm.closeReadingFlashcards()
+        vm.openQuiz(id, QuizKind.READING)
+        vm.setTimerEnabled(true)
+        vm.startQuiz()
+        advanceTimeBy(1500)
+        vm.readingResult(true)
+        vm.quizAdvance()
+        val summary = vm.uiState.value.quiz!!
+        assertEquals(1500L, summary.elapsedMillis)
+        assertEquals(1, summary.streak)
+        assertEquals(2, summary.options.meanings.size)
+        vm.startQuiz()
+        assertEquals(0, vm.uiState.value.quiz!!.streak)
+        vm.readingResult(false)
+        vm.quizAdvance()
+        vm.retryWrong()
+        assertEquals(summary.options, vm.uiState.value.quiz!!.options)
+    }
+
+    @Test
+    fun `installer errors and denied permission remain retryable`() = runTest(dispatcher) {
+        var failure = "settings"
+        val vm = buildViewModel(updater = object : AppUpdater {
+            override suspend fun check() = UpdateInfo("9", "notes", "url")
+            override fun canInstall() = failure !in listOf("settings", "denied")
+            override fun requestInstallPermission() {
+                if (failure == "settings") throw UpdateHandoffException("settings")
+            }
+            override suspend fun download(info: UpdateInfo, onProgress: (Int) -> Unit): java.io.File {
+                if (failure == "truncated") throw java.io.IOException(failure)
+                return java.io.File("test")
+            }
+            override fun install(apk: java.io.File) {
+                if (failure == "installer") throw UpdateHandoffException(failure)
+            }
+        })
+        advanceUntilIdle()
+        for (error in listOf("settings", "denied", "truncated", "installer")) {
+            failure = error
+            vm.retryUpdate()
+            advanceUntilIdle()
+            vm.resumeUpdate()
+            val state = vm.uiState.value.updateState as UpdateState.Failed
+            assertTrue(state.message.contains(error))
+        }
+        failure = ""
+        vm.retryUpdate()
+        advanceUntilIdle()
+        assertEquals(UpdateState.Idle, vm.uiState.value.updateState)
+    }
+
+    @Test
+    fun `delayed geometry uses the original ink and cannot replace a newer card`() = runTest(dispatcher) {
+        val history = FakePracticeRepository()
+        val vm = buildViewModel(practiceRepository = history, grading = dispatcher)
+        runCurrent()
+        vm.openQuiz()
+        vm.startQuiz()
+        val first = vm.uiState.value.quiz!!.current!!
+        val original = inkSession()
+        vm.quizSubmit(original, cell())
+        vm.quizSubmit(inkSession(), cell())
+        original.strokes.clear()
+        vm.quizAdvance()
+        val last = vm.uiState.value.quiz!!.current!!
+        vm.quizSubmit(inkSession(), cell())
+        advanceUntilIdle()
+        assertEquals(2, history.recorded.size)
+        assertTrue(vm.uiState.value.quiz!!.results.getValue(first.key) > 80)
+        assertEquals(last.answer, vm.uiState.value.lastScoredCharacter)
+    }
+
+    @Test
+    fun `retrying a failed save retains the answer and cannot count it twice`() = runTest(dispatcher) {
+        val history = FakePracticeRepository(failOnce = true)
+        val vm = buildViewModel(practiceRepository = history)
+        advanceUntilIdle()
+        vm.openQuiz()
+        vm.startQuiz()
+        vm.quizSubmit(inkSession(), cell())
+        vm.quizAdvance()
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.storageError)
+        assertTrue(history.recorded.isEmpty())
+        vm.resolveStorageError(true)
+        vm.resolveStorageError(true)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.storageError)
+        assertEquals(1, history.recorded.size)
+    }
+
+    @Test
+    fun `starter transaction completing after a tap preserves the chosen sheet`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val vm = buildViewModel(
+            practiceSetRepository = FakePracticeSetRepository(gate),
+            settings = FakeSettingsRepository().apply { seededDefaults = false },
+        )
+        vm.setAppMode(AppMode.WRITING)
+        runCurrent()
+        vm.practiceWord(aiWord())
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(aiWord(), vm.uiState.value.freeWord)
+        assertFalse(vm.uiState.value.isLibraryOpen)
+    }
+
     private class FakeCharacterRepository(
         private val characters: List<HiraganaCharacter>,
     ) : CharacterRepository {
@@ -1438,9 +1705,17 @@ class PracticeViewModelTest {
         val recorded: MutableList<PracticeAttempt> = mutableListOf(),
         /** Preset per-glyph score summaries the VM's collector will publish. */
         private val summaries: List<CharacterScoreSummary> = emptyList(),
+        var failOnce: Boolean = false,
     ) : PracticeRepository {
         /** Ids are 1-based row indices, mirroring Room's autoGenerate. */
-        override suspend fun recordAttempt(attempt: PracticeAttempt): Long {
+        override suspend fun recordAttempts(attempts: List<PracticeAttempt>): List<Long> {
+            if (failOnce) {
+                failOnce = false
+                error("disk full")
+            }
+            return attempts.map { recordAttempt(it) }
+        }
+        private fun recordAttempt(attempt: PracticeAttempt): Long {
             recorded.add(attempt)
             return recorded.size.toLong()
         }
@@ -1559,7 +1834,6 @@ class PracticeViewModelTest {
         override fun getSetsSortKey(): String? = setsSortPref
         override fun setSetsSortKey(key: String) { setsSortPref = key }
         override fun hasSeededDefaultSets(): Boolean = seededDefaults
-        override fun setDefaultSetsSeeded() { seededDefaults = true }
         override fun getBrushInkColor(): Int = brushInkColor
         override fun setBrushInkColor(color: Int) { brushInkColor = color }
         override fun getBrushInkColorDark(): Int = brushInkColorDark
@@ -1630,7 +1904,7 @@ class PracticeViewModelTest {
         }
     }
 
-    private class FakePracticeSetRepository : PracticeSetRepository {
+    private class FakePracticeSetRepository(private val seedGate: CompletableDeferred<Unit>? = null) : PracticeSetRepository {
         private val sets = MutableStateFlow<List<PracticeSet>>(emptyList())
         private var nextId = 1L
 
@@ -1655,8 +1929,13 @@ class PracticeViewModelTest {
             sets.value = sets.value.filterNot { it.id == id }
         }
 
-        override suspend fun updateMembers(id: Long, members: List<String>) {
-            sets.value = sets.value.map { if (it.id == id) it.copy(members = members) else it }
+        override suspend fun seedDefaults(defaults: List<DefaultSetSpec>) {
+            seedGate?.await()
+            defaults.forEach { createSet(it.name, it.type, it.script, it.members) }
+        }
+
+        override suspend fun editSet(id: Long, name: String, members: List<String>) {
+            sets.value = sets.value.map { if (it.id == id) it.copy(name = name, members = members) else it }
         }
     }
 }

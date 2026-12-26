@@ -106,10 +106,6 @@ class PrefsSettingsRepository(context: Context) : SettingsRepository {
     override fun hasSeededDefaultSets(): Boolean =
         prefs.getBoolean(KEY_DEFAULT_SETS_SEEDED, false)
 
-    override fun setDefaultSetsSeeded() {
-        prefs.edit().putBoolean(KEY_DEFAULT_SETS_SEEDED, true).apply()
-    }
-
     override fun getBrushInkColor(): Int = prefs.getInt(KEY_BRUSH_INK_COLOR, DEFAULT_INK_ARGB)
 
     override fun setBrushInkColor(color: Int) {

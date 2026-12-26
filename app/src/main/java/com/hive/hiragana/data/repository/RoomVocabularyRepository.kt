@@ -1,5 +1,6 @@
 package com.hive.hiragana.data.repository
 
+import kotlinx.coroutines.CancellationException
 import android.util.Log
 import com.hive.hiragana.data.assets.HiraganaAssetDataSource
 import com.hive.hiragana.data.local.VocabularyProgressDao
@@ -39,6 +40,7 @@ class RoomVocabularyRepository(
     override suspend fun getWords(): List<VocabularyWord> = wordsMutex.withLock {
         cachedWords ?: runCatching { dataSource.loadVocabulary() }
             .getOrElse { error ->
+                if (error is CancellationException) throw error
                 Log.w(TAG, "Malformed vocabulary.json; no vocabulary words available", error)
                 emptyList()
             }

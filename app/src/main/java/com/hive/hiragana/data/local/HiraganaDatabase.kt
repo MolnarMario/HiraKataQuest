@@ -25,8 +25,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PracticeSetEntity::class,
         PracticeSetItemEntity::class,
         ReadingProgressEntity::class,
+        CharacterScoreStats::class,
+        SeedMarker::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class HiraganaDatabase : RoomDatabase() {
@@ -194,15 +196,30 @@ abstract class HiraganaDatabase : RoomDatabase() {
             }
         }
 
-        fun build(context: Context): HiraganaDatabase =
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX index_practice_history_character ON practice_history(character)")
+                db.execSQL(
+                    """CREATE TABLE score_stats (
+                        character TEXT NOT NULL PRIMARY KEY, attempts INTEGER NOT NULL,
+                        avgForm REAL, bestForm REAL, avgFit REAL, bestFit REAL,
+                        avgDisplayed REAL, bestDisplayed REAL
+                    )""",
+                )
+                db.execSQL(REFRESH + " GROUP BY character")
+                db.execSQL("CREATE TABLE seeded_sets (seedId TEXT NOT NULL PRIMARY KEY)")
+            }
+        }
+
+        fun build(context: Context, name: String = "hiragana-practice.db"): HiraganaDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 HiraganaDatabase::class.java,
-                "hiragana-practice.db",
+                name,
             )
                 .addMigrations(
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                    MIGRATION_6_7,
+                    MIGRATION_6_7, MIGRATION_7_8,
                 )
                 .build()
     }

@@ -21,14 +21,7 @@ class RoomReadingProgressRepository(
         dao.observeAll().map { rows -> rows.map(::toDomain) }
 
     override suspend fun record(itemKey: String, typed: Boolean, correct: Boolean) {
-        dao.ensure(ReadingProgressEntity(itemKey = itemKey))
-        dao.increment(
-            key = itemKey,
-            mcqAttempts = if (!typed) 1 else 0,
-            mcqCorrect = if (!typed && correct) 1 else 0,
-            typeAttempts = if (typed) 1 else 0,
-            typeCorrect = if (typed && correct) 1 else 0,
-        )
+        dao.record(itemKey, typed, correct)
     }
 
     private fun toDomain(e: ReadingProgressEntity) = ReadingProgress(

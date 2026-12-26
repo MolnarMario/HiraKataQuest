@@ -6,8 +6,7 @@ package com.hive.hiragana.domain.model
  * @param source which session step produced the attempt; rows written
  *               before Phase 3 default to [PracticeSource.FREE]
  * @param formScore        handwriting-quality FORM dial (0..100), or null
- *                         when scoring was off/unavailable or the attempt
- *                         was a whole word (words aren't per-kana scored)
+ *                         when scoring was off or unavailable
  * @param fitScore         handwriting-quality FIT dial (0..100), or null
  * @param recognitionScore ML Kit legibility score (0..100), or null when
  *                         the recognizer didn't run
