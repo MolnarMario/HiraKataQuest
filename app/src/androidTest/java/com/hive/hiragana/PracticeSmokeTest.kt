@@ -55,6 +55,27 @@ class PracticeSmokeTest {
     }
 
     @Test
+    fun tappingTheTitleSwitchesScript() {
+        ui.runOnIdle {
+            vm.goToOpening()
+            vm.setActiveScript(Script.HIRAGANA)
+        }
+        // Fractions of the title's width: Hira/ひら, Kata/カタ, then Quest.
+        for (title in listOf("ひらカタ・クエスト", "HiraKataQuest")) {
+            fun tap(x: Float) = ui.onNodeWithText(title).performTouchInput { click(Offset(width * x, height * 0.4f)) }
+            tap(0.36f)
+            ui.runOnIdle { assertEquals(Script.KATAKANA, vm.uiState.value.activeScript) }
+            tap(0.85f)
+            ui.runOnIdle { assertEquals(Script.KATAKANA, vm.uiState.value.activeScript) }
+            tap(0.1f)
+            ui.runOnIdle {
+                assertEquals(Script.HIRAGANA, vm.uiState.value.activeScript)
+                assertNull(vm.uiState.value.appMode)
+            }
+        }
+    }
+
+    @Test
     fun submitLocksInkAndShowsSummary() {
         ui.runOnIdle {
             vm.setAppMode(AppMode.WRITING)

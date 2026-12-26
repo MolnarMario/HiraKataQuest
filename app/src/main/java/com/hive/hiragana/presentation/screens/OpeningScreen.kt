@@ -2,6 +2,7 @@ package com.hive.hiragana.presentation.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -28,6 +29,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -39,9 +45,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -75,6 +83,21 @@ internal fun openingSpecimen(script: Script): String = when (script) {
     Script.KATAKANA -> "ア"
 }
 
+internal const val JAPANESE_TITLE = "ひらカタ・クエスト"
+internal const val LATIN_TITLE = "HiraKataQuest"
+
+/** The script a title names at character [index], or null on the "Quest" part. */
+internal fun titleScriptAt(title: String, index: Int): Script? = when {
+    index in title.rangeOfWord("ひら") || index in title.rangeOfWord("Hira") -> Script.HIRAGANA
+    index in title.rangeOfWord("カタ") || index in title.rangeOfWord("Kata") -> Script.KATAKANA
+    else -> null
+}
+
+private fun String.rangeOfWord(word: String): IntRange {
+    val start = indexOf(word)
+    return if (start < 0) IntRange.EMPTY else start until start + word.length
+}
+
 /**
  * Below this height, the title + cards region tightens its title gap (44dp to
  * 24dp) and vertical padding (28dp to 16dp). At 360dp wide the content needs
@@ -102,6 +125,8 @@ fun OpeningScreen(
     activeScript: Script,
     // The same kana for the Writing card, drawn from its strokes.
     handwrittenSpecimen: HiraganaCharacter?,
+    // Easter egg: tapping "Hira" or "Kata" in the title switches the script.
+    onSelectScript: (Script) -> Unit,
     modifier: Modifier = Modifier,
     beginnerMode: Boolean = false,
     onSetBeginnerMode: (Boolean) -> Unit = {},
@@ -145,7 +170,7 @@ fun OpeningScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Bottom,
                     ) {
-                        TitleBlock()
+                        TitleBlock(onSelectScript)
 
                         Spacer(modifier = Modifier.height(titleGap))
 
@@ -263,27 +288,65 @@ private fun Scrim() {
     )
 }
 
+/**
+ * The easter egg behind both titles: a tap on "ひら"/"Hira" or "カタ"/"Kata"
+ * picks that script, and the mode cards' kana change to match. Deliberately
+ * undiscoverable (owner's wish, 2026-12-26): no ripple, hint or accessibility
+ * action. The Library's Options sheet has the visible selector.
+ */
+@Composable
+private fun Modifier.scriptEasterEgg(
+    title: String,
+    layout: () -> TextLayoutResult?,
+    onSelectScript: (Script) -> Unit,
+): Modifier {
+    val currentOnSelect by rememberUpdatedState(onSelectScript)
+    return pointerInput(title) {
+        detectTapGestures { tap ->
+            val text = layout() ?: return@detectTapGestures
+            // Clamped, so the padding under a title counts as its last line.
+            val line = text.getLineForVerticalPosition(tap.y.coerceIn(0f, text.size.height - 1f))
+            title.indices
+                .firstOrNull { index ->
+                    val box = text.getBoundingBox(index)
+                    text.getLineForOffset(index) == line && tap.x >= box.left && tap.x < box.right
+                }
+                ?.let { titleScriptAt(title, it) }
+                ?.let(currentOnSelect)
+        }
+    }
+}
+
 /** The bilingual title lockup: Japanese name, Latin wordmark, tagline. */
 @Composable
-private fun TitleBlock() {
+private fun TitleBlock(onSelectScript: (Script) -> Unit) {
+    var japaneseLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var latinLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    // The gaps are padding inside the tap area, which makes the words easier to hit.
     Text(
-        text = "ひらカタ・クエスト",
+        text = JAPANESE_TITLE,
         fontFamily = PrintFontFamily,
         style = MaterialTheme.typography.titleLarge,
         fontWeight = FontWeight.Medium,
         letterSpacing = 0.3.em,
         color = MaterialTheme.colorScheme.primary,
+        onTextLayout = { japaneseLayout = it },
+        modifier = Modifier
+            .scriptEasterEgg(JAPANESE_TITLE, { japaneseLayout }, onSelectScript)
+            .padding(bottom = 11.dp),
     )
-    Spacer(modifier = Modifier.height(11.dp))
     Text(
-        text = "HiraKataQuest",
+        text = LATIN_TITLE,
         style = MaterialTheme.typography.headlineMedium,
         fontSize = 29.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = (-0.25).sp,
         color = MaterialTheme.colorScheme.primary,
+        onTextLayout = { latinLayout = it },
+        modifier = Modifier
+            .scriptEasterEgg(LATIN_TITLE, { latinLayout }, onSelectScript)
+            .padding(bottom = 8.dp),
     )
-    Spacer(modifier = Modifier.height(8.dp))
     Text(
         text = "Read and write hiragana and katakana.",
         style = MaterialTheme.typography.bodyLarge,
