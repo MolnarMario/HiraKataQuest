@@ -18,7 +18,7 @@ val StudyProgressBarHeight = 4.dp
 
 /**
  * The thin bar under the header of the flashcards and both quizzes, showing
- * item [number] of [total]. Gray, because solid red marks the main action.
+ * item [number] of [total]. The app's flag red on a gray track.
  * Silent to screen readers: the header beside it already says "3/5".
  */
 @Composable
@@ -29,7 +29,7 @@ fun StudyProgressBar(number: Int, total: Int, modifier: Modifier = Modifier) {
             .fillMaxWidth()
             .height(StudyProgressBarHeight)
             .clearAndSetSemantics {},
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = MaterialTheme.colorScheme.primary,
         trackColor = MaterialTheme.colorScheme.surfaceVariant,
         strokeCap = StrokeCap.Butt,
         gapSize = 0.dp,

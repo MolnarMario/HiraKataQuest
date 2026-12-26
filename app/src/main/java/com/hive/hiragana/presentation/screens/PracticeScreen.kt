@@ -252,7 +252,10 @@ fun PracticeScreen(
                 // Home: pick a track. Back here falls through to the system (exit).
                 OpeningScreen(
                     onPick = viewModel::setAppMode,
-                    handwrittenSpecimen = uiState.characters.firstOrNull { it.character == "き" },
+                    activeScript = uiState.activeScript,
+                    handwrittenSpecimen = openingSpecimen(uiState.activeScript).let { kana ->
+                        uiState.characters.firstOrNull { it.character == kana }
+                    },
                     beginnerMode = uiState.beginnerMode,
                     onSetBeginnerMode = viewModel::setBeginnerMode,
                 )
@@ -508,6 +511,9 @@ private val PracticeUiState.route: Route
 
 private const val ScreenFadeMillis = 150
 
+/** The chip strip below the writing squares. */
+private val FooterStripHeight = 44.dp
+
 @Composable
 private fun PracticeContent(
     uiState: PracticeUiState,
@@ -593,6 +599,7 @@ private fun PracticeContent(
             // applies to single-character practice).
             val hasKanji = uiState.kanjiHintsEnabled && activeWord?.kanji != null
             val scoredSheet = uiState.isScoredSheet
+            val hasFooterChip = hasDivergence || hasMnemonic || hasSpecial || hasKanji
             TracingCanvas(
                 inputEnabled = !uiState.freeSubmitted,
                 canvasState = canvasState,
@@ -629,6 +636,12 @@ private fun PracticeContent(
                     }
                 },
                 notesMinHeight = if (isWordSheet && scoredSheet) WordCoachingMinHeight else 0.dp,
+                scoredReserve = if (isWordSheet && !scoredSheet && uiState.scoringMode != ScoringMode.OFF) {
+                    rememberWordChipStripHeight() + WordCoachingMinHeight +
+                        if (hasFooterChip) 0.dp else FooterStripHeight
+                } else {
+                    0.dp
+                },
                 notes = if (isWordSheet && wordScores != null) {
                     { WordCoachingList(wordScores) }
                 } else {
@@ -639,8 +652,8 @@ private fun PracticeContent(
                 // average taking precedence). Reserved structurally so the
                 // chip can never overlap the square's border (it did when it
                 // floated on whatever margin was left).
-                footerHeight = if (hasDivergence || hasMnemonic || hasSpecial || hasKanji || (isWordSheet && scoredSheet)) {
-                    44.dp
+                footerHeight = if (hasFooterChip || (isWordSheet && scoredSheet)) {
+                    FooterStripHeight
                 } else {
                     0.dp
                 },

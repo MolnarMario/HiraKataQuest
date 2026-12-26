@@ -2,6 +2,7 @@ package com.hive.hiragana.presentation.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -35,15 +36,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hive.hiragana.domain.audio.VoiceStatus
 import com.hive.hiragana.domain.model.HiraganaCharacter
 import com.hive.hiragana.domain.model.SpecialKana
 import com.hive.hiragana.domain.model.StreakEncouragement
 import com.hive.hiragana.domain.scoring.ScoringMode
+import com.hive.hiragana.presentation.components.AutoShrinkText
 import com.hive.hiragana.presentation.components.CustomMnemonicStore
 import com.hive.hiragana.presentation.components.MnemonicBadge
 import com.hive.hiragana.presentation.components.PrintFontFamily
@@ -230,17 +234,11 @@ internal fun QuizSummary(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text(
-                                text = item.answer,
-                                style = MaterialTheme.typography.titleLarge,
-                            )
-                            Text(
-                                text = item.prompt,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            AnswerWithReading(
+                                answer = item.answer,
+                                reading = item.prompt,
+                                answerStyle = MaterialTheme.typography.titleLarge,
                                 modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                             PronunciationButton(
                                 glyph = item.answer,
@@ -257,6 +255,8 @@ internal fun QuizSummary(
                                     score == null -> if (wasAnswered) "Not scored" else "Skipped"
                                     else -> score.toString()
                                 },
+                                maxLines = 1,
+                                softWrap = false,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (score == null) {
                                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -357,6 +357,47 @@ internal fun QuizSummary(
 }
 
 /**
+ * A summary row's answer and its reading: side by side, or the reading under
+ * the answer when a long word leaves it no room. It must take the row's
+ * leftover width (weight): a long word used to push the speaker and the score
+ * out of the row.
+ */
+@Composable
+private fun AnswerWithReading(
+    answer: String,
+    reading: String,
+    answerStyle: TextStyle,
+    modifier: Modifier = Modifier,
+) {
+    val readingStyle = MaterialTheme.typography.bodyMedium
+    val readingColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier) {
+        val gap = 12.dp
+        val density = LocalDensity.current
+        val sideBySide = remember(answer, reading, answerStyle, readingStyle, maxWidth, density) {
+            fun width(text: String, style: TextStyle) =
+                with(density) { measurer.measure(text, style, softWrap = false).size.width.toDp() }
+            width(answer, answerStyle) + gap + width(reading, readingStyle) <= maxWidth
+        }
+        if (sideBySide) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                Text(text = answer, style = answerStyle)
+                Text(text = reading, style = readingStyle, color = readingColor)
+            }
+        } else {
+            Column {
+                AutoShrinkText(text = answer, style = answerStyle)
+                AutoShrinkText(text = reading, style = readingStyle, color = readingColor)
+            }
+        }
+    }
+}
+
+/**
  * One reading-summary row: glyph + reading, then the mnemonic-info icon and the
  * audio button in FIXED-width trailing slots so those icons line up in a
  * vertical column across rows — the mnemonic slot renders nothing for kana
@@ -380,19 +421,13 @@ private fun ReadingSummaryRow(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = item.answer,
-            style = MaterialTheme.typography.titleLarge.copy(fontFamily = PrintFontFamily),
-        )
-        Text(
-            text = SpecialKana.readingLabel(item.answer) ?: item.prompt,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        AnswerWithReading(
+            answer = item.answer,
+            reading = SpecialKana.readingLabel(item.answer) ?: item.prompt,
+            answerStyle = MaterialTheme.typography.titleLarge.copy(fontFamily = PrintFontFamily),
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 12.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+                .padding(end = 12.dp),
         )
         Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
             if (mnemonicsEnabled) {

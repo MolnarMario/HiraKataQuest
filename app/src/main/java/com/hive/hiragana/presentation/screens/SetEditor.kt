@@ -1,5 +1,9 @@
 package com.hive.hiragana.presentation.screens
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import com.hive.hiragana.drawing.canvas.ONE_LINE_MAX
+import com.hive.hiragana.presentation.components.AutoShrinkText
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -763,17 +767,22 @@ private fun SelectableGridCell(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text(
+            // Chrome text (non-scaling): the aspect-locked cell can't
+            // grow with font scale; the selection LIST is the scaling path.
+            // A word that is wider than the cell wraps, then shrinks to fit.
+            AutoShrinkText(
                 text = glyph,
-                fontFamily = PrintFontFamily,
-                // Chrome text (non-scaling): the aspect-locked cell can't
-                // grow with font scale; the selection LIST is the scaling path.
-                fontSize = if (glyph.length > 1) {
-                    18.dp.toNonScalingSp()
-                } else {
-                    24.dp.toNonScalingSp()
-                },
-                maxLines = 1,
+                style = LocalTextStyle.current.copy(
+                    fontFamily = PrintFontFamily,
+                    fontSize = when {
+                        glyph.length > ONE_LINE_MAX -> 16.dp
+                        glyph.length > 1 -> 18.dp
+                        else -> 24.dp
+                    }.toNonScalingSp(),
+                ),
+                minFontSize = 9.dp.toNonScalingSp(),
+                textAlign = TextAlign.Center,
+                maxLines = if (glyph.length > ONE_LINE_MAX) 2 else 1,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
@@ -1032,6 +1041,9 @@ private fun SelectableChartCell(
     }
 }
 
+/** What a [SelectableRow] spends beside its text: list and card padding, the checkbox and its gap. */
+private val SelectableRowChrome = 32.dp + 24.dp + 60.dp
+
 /**
  * One row in selection mode — mirrors the Library browse row so past performance
  * is visible while building a set: a checkbox, the glyph, its reading/meaning, and
@@ -1055,6 +1067,19 @@ private fun SelectableRow(
         avg != null -> "avg $avg"
         else -> "Not practiced yet"
     }
+    // As in the Library's rows, a long word's kana goes above its meaning
+    // instead of squeezing it out. Kana are one em wide.
+    val glyphStyle = MaterialTheme.typography.headlineSmall.copy(fontFamily = PrintFontFamily)
+    val glyphWidth = with(LocalDensity.current) { (glyphStyle.fontSize * glyph.length).toDp() }
+    val rowWidth = LocalConfiguration.current.screenWidthDp.dp - SelectableRowChrome
+    val stacked = glyphWidth > rowWidth * 0.55f
+    val kana: @Composable () -> Unit = {
+        AutoShrinkText(
+            text = glyph,
+            style = glyphStyle,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = container),
@@ -1069,13 +1094,9 @@ private fun SelectableRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Checkbox(checked = selected, onCheckedChange = { onClick() })
-            Text(
-                text = glyph,
-                style = MaterialTheme.typography.headlineSmall,
-                fontFamily = PrintFontFamily,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            if (!stacked) kana()
             Column(modifier = Modifier.weight(1f)) {
+                if (stacked) kana()
                 Text(
                     text = label,
                     style = MaterialTheme.typography.bodyMedium,

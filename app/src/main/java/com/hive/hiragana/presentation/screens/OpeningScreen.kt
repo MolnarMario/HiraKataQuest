@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.hive.hiragana.domain.model.AppMode
 import com.hive.hiragana.domain.model.HiraganaCharacter
+import com.hive.hiragana.domain.model.Script
 import com.hive.hiragana.presentation.components.ConceptInfo
 import com.hive.hiragana.presentation.components.ConceptInfoIcon
 import com.hive.hiragana.presentation.components.KanaOverviewButton
@@ -63,6 +64,15 @@ import com.hive.hiragana.presentation.components.StrokesGlyph
 private const val KANA_WALL_TEXT =
     "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん" +
         "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン"
+
+/**
+ * The kana both mode cards show: "ki" in the script the learner is studying.
+ * One kana for both, so the cards differ by skill and not by script.
+ */
+internal fun openingSpecimen(script: Script): String = when (script) {
+    Script.HIRAGANA -> "き"
+    Script.KATAKANA -> "キ"
+}
 
 /**
  * Below this height, the title + cards region tightens its title gap (44dp to
@@ -87,8 +97,9 @@ private val ShortRegionHeight: Dp = 480.dp
 @Composable
 fun OpeningScreen(
     onPick: (AppMode) -> Unit,
-    // き for the Writing card, drawn from its strokes. The Reading card prints
-    // the same kana, so the two cards differ by skill and not by script.
+    // The last script studied; picks the cards' [openingSpecimen].
+    activeScript: Script,
+    // The same kana for the Writing card, drawn from its strokes.
     handwrittenSpecimen: HiraganaCharacter?,
     modifier: Modifier = Modifier,
     beginnerMode: Boolean = false,
@@ -143,7 +154,7 @@ fun OpeningScreen(
                             onClick = { onPick(AppMode.READING) },
                         ) {
                             Text(
-                                text = "き",
+                                text = openingSpecimen(activeScript),
                                 fontFamily = PrintFontFamily,
                                 fontSize = 52.sp,
                                 fontWeight = FontWeight.Medium,

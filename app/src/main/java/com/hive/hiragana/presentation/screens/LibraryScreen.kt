@@ -2036,7 +2036,13 @@ private fun WordGrid(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        gridItems(words, key = { "${it.kana}\u0000${it.meaning}" }, contentType = { "wordCard" }) { word ->
+        gridItems(
+            words,
+            key = { "${it.kana}\u0000${it.meaning}" },
+            // The few longest words get a full-width card instead of cut-off text.
+            span = { GridItemSpan(if (it.kana.length > OneColumnKana) maxLineSpan else 1) },
+            contentType = { "wordCard" },
+        ) { word ->
             WordCard(
                 kana = word.kana,
                 meaning = word.meaning,
@@ -2057,6 +2063,9 @@ private fun WordGrid(
         }
     }
 }
+
+/** The most kana (small ones included) a one-column [WordCard] can show; longer words get a full row. */
+private const val OneColumnKana = 6
 
 @Composable
 private fun WordCard(

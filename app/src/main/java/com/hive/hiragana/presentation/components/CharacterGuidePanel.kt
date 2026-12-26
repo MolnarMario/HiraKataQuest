@@ -50,13 +50,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.hive.hiragana.domain.audio.VoiceStatus
 import com.hive.hiragana.domain.model.HiraganaCharacter
 import com.hive.hiragana.domain.model.PracticeLayout
 import com.hive.hiragana.domain.model.SpecialKana
 import com.hive.hiragana.domain.model.VocabularyWord
+import com.hive.hiragana.drawing.canvas.ONE_LINE_MAX
 
 /**
  * Top guide area (25% of the screen). Two modes:
@@ -73,6 +73,10 @@ import com.hive.hiragana.domain.model.VocabularyWord
  *   one demo per reading unit) that share ONE playback controls row (same
  *   controls a single character gets — see [WordStrokePreview]). The word is
  *   traced as one sheet, but each kana still gets its own "how to draw it" demo.
+ *
+ * A word too long for one line of the writing sheet ([ONE_LINE_MAX]) gets
+ * [LongWordGuide] instead, which stacks the same things at full width: side by
+ * side, its kana, reading and demos were all cut off or too small to read.
  *
  * A full-width controls strip along the panel's bottom edge (either mode)
  * holds the Library entry, the XL/L/M sheet-size picker
@@ -111,7 +115,19 @@ fun CharacterGuidePanel(
                 .fillMaxSize()
                 .padding(horizontal = 20.dp, vertical = 10.dp),
         ) {
-            Row(
+            if (word != null && wordCharacters.size > ONE_LINE_MAX) {
+                LongWordGuide(
+                    word = word,
+                    characters = wordCharacters,
+                    pronunciation = pronunciation,
+                    positionLabel = positionLabel,
+                    onSpeak = onSpeak,
+                    ttsStatus = ttsStatus,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+            } else Row(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -144,7 +160,8 @@ fun CharacterGuidePanel(
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (word != null) {
-                            Text(
+                            // Shrinks rather than cuts off: the reading comes last.
+                            AutoShrinkText(
                                 text = meaningLine(
                                     word = word,
                                     pronunciation = pronunciation,
@@ -152,7 +169,6 @@ fun CharacterGuidePanel(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
                         } else {
@@ -243,6 +259,67 @@ fun CharacterGuidePanel(
         }
     }
 }
+
+/**
+ * Word mode for a long word: its kana, then its stroke-order demos, each across
+ * the full width, then the reading, meaning and position beside the buttons.
+ * The text measures first and the demos get the height it leaves.
+ */
+@Composable
+private fun LongWordGuide(
+    word: VocabularyWord,
+    characters: List<HiraganaCharacter>,
+    pronunciation: String?,
+    positionLabel: String?,
+    onSpeak: ((String) -> Unit)?,
+    ttsStatus: VoiceStatus,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        GlyphLeftoverBox(
+            text = word.kana,
+            maxFontSize = 36f,
+            modifier = Modifier
+                .weight(LONG_WORD_KANA_SHARE)
+                .fillMaxWidth(),
+        )
+        WordStrokePreview(
+            characters = characters,
+            modifier = Modifier
+                .weight(1f - LONG_WORD_KANA_SHARE)
+                .fillMaxWidth(),
+            besideControls = {
+                Column(modifier = Modifier.weight(1f)) {
+                    if (!pronunciation.isNullOrBlank()) {
+                        AutoShrinkText(
+                            text = pronunciation,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    AutoShrinkText(
+                        text = word.meaning,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (positionLabel != null) {
+                        AutoShrinkText(
+                            text = positionLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (onSpeak != null) {
+                    PronunciationButton(glyph = word.kana, status = ttsStatus, onSpeak = onSpeak)
+                }
+            },
+        )
+    }
+}
+
+/** Share of the panel's height for a long word's kana; its demos and text get the rest. */
+private const val LONG_WORD_KANA_SHARE = 0.26f
 
 /**
  * The guide panel's headline glyph, sized to the height this box actually
