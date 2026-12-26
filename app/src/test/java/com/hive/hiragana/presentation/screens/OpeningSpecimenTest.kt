@@ -14,4 +14,19 @@ class OpeningSpecimenTest {
             assertEquals(script, word.script)
         }
     }
+
+    /** Only the script words in the titles react to a tap, never "Quest". */
+    @Test
+    fun `title words name their script`() {
+        val h = Script.HIRAGANA
+        val k = Script.KATAKANA
+        assertEquals(
+            listOf(h, h, k, k, null, null, null, null, null),
+            JAPANESE_TITLE.indices.map { titleScriptAt(JAPANESE_TITLE, it) },
+        )
+        assertEquals(
+            List(4) { h } + List(4) { k } + List(5) { null },
+            LATIN_TITLE.indices.map { titleScriptAt(LATIN_TITLE, it) },
+        )
+    }
 }

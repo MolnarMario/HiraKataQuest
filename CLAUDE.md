@@ -285,7 +285,9 @@ app/src/main/java/com/hive/hiragana/
                                            Both cards show き (ア when Katakana is the active
                                            script; never a cross-like kana such as キ, owner's
                                            rule 2026-12-26), printed on Reading and drawn from its
-                                           strokes on Writing: the tracks differ by skill, not script
+                                           strokes on Writing: the tracks differ by skill, not script.
+                                           Easter egg: tapping ひら/Hira or カタ/Kata in the title
+                                           switches the script. Keep it unhinted (owner's wish)
   presentation/screens/ReadingFlashcardScreen.kt
                                            reading study mode: flips the scoped deck/words — printed
                                            front → answer → reveal Correct!/Not quite + reading +

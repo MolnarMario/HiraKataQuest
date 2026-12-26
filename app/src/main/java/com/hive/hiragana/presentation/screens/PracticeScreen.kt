@@ -256,6 +256,7 @@ fun PracticeScreen(
                     handwrittenSpecimen = openingSpecimen(uiState.activeScript).let { kana ->
                         uiState.characters.firstOrNull { it.character == kana }
                     },
+                    onSelectScript = viewModel::setActiveScript,
                     beginnerMode = uiState.beginnerMode,
                     onSetBeginnerMode = viewModel::setBeginnerMode,
                 )
