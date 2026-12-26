@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -92,8 +93,8 @@ import com.hive.hiragana.presentation.components.KanjiBadge
 import com.hive.hiragana.presentation.components.MissedChoice
 import com.hive.hiragana.presentation.components.MnemonicBadge
 import com.hive.hiragana.presentation.components.MnemonicHintButton
+import com.hive.hiragana.presentation.components.MultipleChoiceNextButton
 import com.hive.hiragana.presentation.components.MultipleChoiceOptionsGrid
-import com.hive.hiragana.presentation.components.MultipleChoiceRowHeight
 import com.hive.hiragana.presentation.components.PrintDivergenceBadge
 import com.hive.hiragana.presentation.components.PrintFontFamily
 import com.hive.hiragana.presentation.components.PronunciationButton
@@ -1066,14 +1067,18 @@ private fun ReadingQuizRunning(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(56.dp),
+                            // The default 24dp padding is too much for a third
+                            // of a 360dp row (same as the flashcards' button).
+                            contentPadding = PaddingValues(horizontal = 12.dp),
                         ) {
-                            Text(
+                            AutoShrinkText(
                                 text = when {
                                     quiz.revealed -> if (quiz.isLast) "Finish" else "Next"
                                     typed.isNotBlank() -> "Check"
                                     else -> "Skip"
                                 },
-                                maxLines = 1,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                minFontSize = 10.dp.toNonScalingSp(),
                             )
                         }
                     }
@@ -1126,12 +1131,10 @@ private fun ReadingQuizRunning(
                 // picked option there), so nothing above moves.
                 quiz.revealed -> {
                     val slots = if (needMeaning) meaningOptions else romajiOptions
-                    Button(
+                    MultipleChoiceNextButton(
+                        text = if (quiz.isLast) "Finish" else "Next",
                         onClick = onAdvance,
-                        modifier = Modifier.fillMaxWidth().height(MultipleChoiceRowHeight),
-                    ) {
-                        Text(if (quiz.isLast) "Finish" else "Next")
-                    }
+                    )
                     SpentOptionRows(
                         optionCount = slots.size,
                         misses = listOfNotNull(

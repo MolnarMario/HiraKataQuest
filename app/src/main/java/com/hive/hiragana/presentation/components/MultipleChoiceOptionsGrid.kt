@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -102,6 +103,24 @@ fun MultipleChoiceOptionsGrid(
                 }
             }
         }
+    }
+}
+
+/**
+ * The full-width "Next"/"Finish" button that takes the first option row's
+ * place on reveal. Its label is as large as the options it replaces: at the
+ * default 13sp button label it looked lost in a button this tall.
+ */
+@Composable
+fun MultipleChoiceNextButton(text: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().height(MultipleChoiceRowHeight),
+    ) {
+        AutoShrinkText(
+            text = text,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+        )
     }
 }
 

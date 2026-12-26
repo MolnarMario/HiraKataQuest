@@ -28,7 +28,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -78,6 +77,7 @@ import com.hive.hiragana.presentation.components.KanjiBadge
 import com.hive.hiragana.presentation.components.MissedChoice
 import com.hive.hiragana.presentation.components.MnemonicBadge
 import com.hive.hiragana.presentation.components.MnemonicHintButton
+import com.hive.hiragana.presentation.components.MultipleChoiceNextButton
 import com.hive.hiragana.presentation.components.MultipleChoiceOptionsGrid
 import com.hive.hiragana.presentation.components.MultipleChoiceRowHeight
 import com.hive.hiragana.presentation.components.PrintDivergenceBadge
@@ -683,7 +683,7 @@ fun ReadingFlashcardScreen(
                         ) {
                             AutoShrinkText(
                                 text = if (state.revealed) "Next" else "Check",
-                                style = LocalTextStyle.current,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 minFontSize = 10.dp.toNonScalingSp(),
                             )
                         }
@@ -705,12 +705,7 @@ fun ReadingFlashcardScreen(
                     when {
                         state.revealed -> {
                             val slots = if (needMeaning) meaningOptions else readingOptions
-                            Button(
-                                onClick = onNext,
-                                modifier = Modifier.fillMaxWidth().height(MultipleChoiceRowHeight),
-                            ) {
-                                Text("Next")
-                            }
+                            MultipleChoiceNextButton(text = "Next", onClick = onNext)
                             SpentOptionRows(
                                 optionCount = slots.size,
                                 misses = listOfNotNull(
