@@ -282,8 +282,9 @@ app/src/main/java/com/hive/hiragana/
                                            covers every branch (edge-to-edge via enableEdgeToEdge)
   presentation/screens/OpeningScreen.kt    the home screen: two cards (Reading / Writing) that call
                                            setAppMode; top-priority branch when appMode==null.
-                                           Both cards show き (キ when Katakana is the active
-                                           script), printed on Reading and drawn from its
+                                           Both cards show き (ア when Katakana is the active
+                                           script; never a cross-like kana such as キ, owner's
+                                           rule 2026-12-26), printed on Reading and drawn from its
                                            strokes on Writing: the tracks differ by skill, not script
   presentation/screens/ReadingFlashcardScreen.kt
                                            reading study mode: flips the scoped deck/words — printed

@@ -66,12 +66,13 @@ private const val KANA_WALL_TEXT =
         "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン"
 
 /**
- * The kana both mode cards show: "ki" in the script the learner is studying.
- * One kana for both, so the cards differ by skill and not by script.
+ * The kana both mode cards show, in the script the learner is studying. One
+ * kana for both, so the cards differ by skill and not by script. Katakana uses
+ * "a", not "ki": the owner found that shape too much like a Christian cross.
  */
 internal fun openingSpecimen(script: Script): String = when (script) {
     Script.HIRAGANA -> "き"
-    Script.KATAKANA -> "キ"
+    Script.KATAKANA -> "ア"
 }
 
 /**
