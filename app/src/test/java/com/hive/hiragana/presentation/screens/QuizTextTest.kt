@@ -4,6 +4,7 @@ import com.hive.hiragana.domain.model.PracticeSetType
 import com.hive.hiragana.presentation.viewmodels.QuizStage
 import com.hive.hiragana.presentation.viewmodels.QuizState
 import com.hive.hiragana.presentation.viewmodels.QuizTimerMode
+import com.hive.hiragana.presentation.viewmodels.ReadingAnswerStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -39,6 +40,18 @@ class QuizTextTest {
         assertEquals("0:00", formatTimeLeft(0))
         assertEquals("0:01", formatTimeLeft(1))
         assertEquals("60:00", formatTimeLeft(3_600_000))
+    }
+
+    @Test
+    fun `match caption and instructions follow the source, direction and round`() {
+        fun caption(reverse: Boolean, words: Boolean) = answerStyleCaption(ReadingAnswerStyle.MATCH, reverse, words)
+        val rest = " to pair them. Matched pairs make way for new ones."
+        assertEquals("Tap a kana and its reading$rest", caption(reverse = false, words = false))
+        assertEquals("Tap a reading and its word$rest", caption(reverse = true, words = true))
+        assertEquals("Match each kana to its reading", matchInstruction(words = false, reverse = false, meaning = false))
+        assertEquals("Match each reading to its kana", matchInstruction(words = false, reverse = true, meaning = false))
+        assertEquals("Match each word to its meaning", matchInstruction(words = true, reverse = false, meaning = true))
+        assertEquals("Match each reading to its meaning", matchInstruction(words = true, reverse = true, meaning = true))
     }
 
     @Test

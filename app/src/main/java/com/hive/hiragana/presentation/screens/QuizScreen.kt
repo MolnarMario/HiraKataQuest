@@ -27,9 +27,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Create
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -72,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hive.hiragana.domain.audio.VoiceStatus
+import com.hive.hiragana.domain.matching.MatchSide
 import com.hive.hiragana.domain.model.CharacterForm
 import com.hive.hiragana.domain.model.HiraganaCharacter
 import com.hive.hiragana.domain.model.KanaAnswerMatch
@@ -195,6 +194,7 @@ fun QuizScreen(
     glyphStrokesFor: (List<String>) -> List<List<String>> = { emptyList() },
     // Reading-quiz callbacks (ignored by writing quizzes).
     onReadingResult: (Boolean) -> Unit = {},
+    onMatchTap: (MatchSide, Int) -> Unit = { _, _ -> },
     onSetAnswerStyle: (ReadingAnswerStyle) -> Unit = {},
     onSetReadingDirection: (ReadingDirection) -> Unit = {},
     // Candidate answers the reading quiz draws multiple-choice distractors from
@@ -251,7 +251,9 @@ fun QuizScreen(
                 onSetTimeLimit = onSetTimeLimit,
                 mnemonicsEnabled = mnemonicsEnabled,
             )
-            QuizStage.RUNNING -> if (quiz.kind == QuizKind.READING) {
+            QuizStage.RUNNING -> if (quiz.match != null) {
+                MatchQuizRunning(quiz = quiz, onTap = onMatchTap, onClose = onClose)
+            } else if (quiz.kind == QuizKind.READING) {
                 ReadingQuizRunning(
                     quiz = quiz,
                     onReadingResult = onReadingResult,
@@ -323,8 +325,9 @@ private val ReadingRevealReserve = 150.dp
 
 /** Reading-quiz answer styles shown on the setup card. */
 private val READING_ANSWER_CHOICES = listOf(
-    ReadingAnswerStyle.CHOICE to "Multiple choice",
-    ReadingAnswerStyle.TYPE to "Type it",
+    ReadingAnswerStyle.CHOICE to "Choose",
+    ReadingAnswerStyle.TYPE to "Type",
+    ReadingAnswerStyle.MATCH to "Match",
 )
 
 /** Reading-quiz directions shown on the setup card (see [ReadingDirection]). */
@@ -375,7 +378,7 @@ internal fun formatTimeLeft(millis: Long): String = formatQuizTime(millis + 999)
  * tells whether a stroke is on its way, which holds back the countdown's tap.
  */
 @Composable
-private fun QuizTimerChip(
+internal fun QuizTimerChip(
     quiz: QuizState,
     modifier: Modifier = Modifier,
     isDrawing: () -> Boolean = { false },
@@ -533,10 +536,10 @@ private fun QuizSetup(
                         text = when {
                             reading && reverse ->
                                 "See the reading and recall which character or " +
-                                    "word it spells. Choose or type the kana."
+                                    "word it spells. Choose, type or match the kana."
                             reading ->
                                 "See the printed character or word and recall its " +
-                                    "reading. Choose or type the romaji."
+                                    "reading. Choose, type or match the romaji."
                             scoringMode == ScoringMode.OFF ->
                                 "See the romaji and write the kana from memory. " +
                                     "The guide appears after you submit."
@@ -605,38 +608,18 @@ private fun QuizSetup(
                             text = "How would you like to answer?",
                             style = MaterialTheme.typography.titleSmall,
                         )
-                        // Two clearly-labelled, icon-tagged modes so it reads as a
-                        // pick-one toggle, not a static label. A caption under it
-                        // spells out the selected mode (and, by contrast, the other).
-                        // Checkmark when selected (the clear "active" cue); the
-                        // mode's own icon when not.
+                        // No icons or checkmark, like the Timer row, so all
+                        // three fit on one line at 360dp. The caption under it
+                        // spells out the selected mode.
                         ChoiceRow(
                             labels = READING_ANSWER_CHOICES.map { it.second },
                             selectedIndex = READING_ANSWER_CHOICES
                                 .indexOfFirst { it.first == quiz.readingAnswerStyle },
                             onSelect = { onSetAnswerStyle(READING_ANSWER_CHOICES[it].first) },
-                            icons = READING_ANSWER_CHOICES.map { (style, _) ->
-                                when (style) {
-                                    ReadingAnswerStyle.CHOICE -> Icons.AutoMirrored.Filled.List
-                                    ReadingAnswerStyle.TYPE -> Icons.Filled.Create
-                                }
-                            },
+                            showCheckmark = false,
                         )
                         Text(
-                            text = when {
-                                reverse && quiz.readingAnswerStyle == ReadingAnswerStyle.CHOICE ->
-                                    "Pick the correct kana from a few options. " +
-                                        "Tap “Type it” to write it yourself instead."
-                                reverse ->
-                                    "Type the kana yourself. " +
-                                        "Tap “Multiple choice” to pick from options instead."
-                                quiz.readingAnswerStyle == ReadingAnswerStyle.CHOICE ->
-                                    "Pick the correct reading from a few options. " +
-                                        "Tap “Type it” to enter the romaji yourself instead."
-                                else ->
-                                    "Type the romaji reading yourself. " +
-                                        "Tap “Multiple choice” to pick from options instead."
-                            },
+                            text = answerStyleCaption(quiz.readingAnswerStyle, reverse, isWordSource),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -651,8 +634,9 @@ private fun QuizSetup(
                             JapaneseKeyboardWarning()
                         }
                         // Only meaningful when memory hints are globally on; the
-                        // pre-answer Hint button is gated on both.
-                        if (mnemonicsEnabled) {
+                        // pre-answer Hint button is gated on both. Matching
+                        // has no hints.
+                        if (mnemonicsEnabled && quiz.readingAnswerStyle != ReadingAnswerStyle.MATCH) {
                             SettingsSwitchRow(
                                 title = "Hints during the quiz",
                                 hint = "Show a “Hint” button on each item to peek at " +
@@ -727,13 +711,28 @@ private fun QuizSetup(
     }
 }
 
+/** The setup card's line under the answer types. [words] = the source holds words. */
+internal fun answerStyleCaption(style: ReadingAnswerStyle, reverse: Boolean, words: Boolean): String = when (style) {
+    ReadingAnswerStyle.CHOICE ->
+        if (reverse) "Pick the correct kana from a few options. Tap “Type” to write it yourself instead."
+        else "Pick the correct reading from a few options. Tap “Type” to enter the romaji yourself instead."
+    ReadingAnswerStyle.TYPE ->
+        (if (reverse) "Type the kana yourself." else "Type the romaji reading yourself.") +
+            " Tap “Choose” to pick from options instead."
+    ReadingAnswerStyle.MATCH -> {
+        val kana = if (words) "word" else "kana"
+        (if (reverse) "Tap a reading and its $kana" else "Tap a $kana and its reading") +
+            " to pair them. Matched pairs make way for new ones."
+    }
+}
+
 /**
  * Setup-card notice for the one combination the device may not support: typing
  * kana requires a Japanese keyboard, and there is no API to ask whether the
  * learner has one or to install it for them. It is styled as a warning, not an
  * error, and never disables anything — a learner who does have the keyboard
  * should read past it, and one who doesn't can either tap through to the
- * keyboard settings or switch to multiple choice.
+ * keyboard settings or switch to another answer type.
  */
 @Composable
 private fun JapaneseKeyboardWarning() {
@@ -754,8 +753,8 @@ private fun JapaneseKeyboardWarning() {
             )
             Text(
                 text = "Typing kana only works if your phone's keyboard has " +
-                    "Japanese installed. If it doesn't, add it below or use " +
-                    "multiple choice instead.",
+                    "Japanese installed. If it doesn't, add it below or pick " +
+                    "“Choose” or “Match” instead.",
                 style = MaterialTheme.typography.bodySmall,
             )
             TextButton(
@@ -1230,18 +1229,24 @@ private fun ReadingQuizRunning(
     }
 
     if (showExitConfirm) {
-        AlertDialog(
-            onDismissRequest = { showExitConfirm = false },
-            title = { Text("Exit quiz?") },
-            text = { Text("Your answered items are saved.") },
-            confirmButton = {
-                TextButton(onClick = { showExitConfirm = false; onClose() }) { Text("Exit") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showExitConfirm = false }) { Text("Cancel") }
-            },
-        )
+        ExitReadingQuizDialog(onDismiss = { showExitConfirm = false }, onExit = onClose)
     }
+}
+
+/** Asks before a running reading quiz is left. */
+@Composable
+internal fun ExitReadingQuizDialog(onDismiss: () -> Unit, onExit: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Exit quiz?") },
+        text = { Text("Your answered items are saved.") },
+        confirmButton = {
+            TextButton(onClick = { onDismiss(); onExit() }) { Text("Exit") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 /** MCQ options for one reading item: the correct answer plus up to 3 distinct distractors, order fixed per item. */

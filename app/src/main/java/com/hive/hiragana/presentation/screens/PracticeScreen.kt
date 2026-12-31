@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import com.hive.hiragana.presentation.components.confirmHaptic
+import com.hive.hiragana.presentation.components.rejectHaptic
 import com.hive.hiragana.presentation.components.fontScaleFraction
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -315,6 +316,18 @@ fun PracticeScreen(
                     characterForm = CharacterForm.HANDWRITTEN,
                     glyphStrokesFor = uiState::ghostStrokesFor,
                     onReadingResult = viewModel::readingResult,
+                    // Reacting to the tap itself, not to state: a recreated
+                    // Activity must not repeat the haptic, the announcement or
+                    // the read-aloud, and two matches can come close together.
+                    onMatchTap = { side, slot ->
+                        viewModel.matchTap(side, slot)?.let { feedback ->
+                            if (feedback.kana != null) view.confirmHaptic() else view.rejectHaptic()
+                            view.announceForAccessibility(feedback.text)
+                            if (feedback.kana != null && uiState.readingAutoSpeakEnabled &&
+                                uiState.ttsStatus == VoiceStatus.READY
+                            ) viewModel.speakTts(feedback.kana)
+                        }
+                    },
                     onSetAnswerStyle = viewModel::setReadingAnswerStyle,
                     onSetReadingDirection = viewModel::setReadingDirection,
                     distractorPool = quiz.options.glyphs,
