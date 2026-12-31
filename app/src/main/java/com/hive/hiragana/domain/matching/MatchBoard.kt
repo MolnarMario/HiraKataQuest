@@ -78,6 +78,9 @@ data class MatchBoard private constructor(
     val matchedCount: Int get() = finished.size
     val isFinished: Boolean get() = open.isEmpty()
 
+    /** Whether this item of the round still has to be matched, on the board or in line. */
+    fun isOpen(key: String): Boolean = key in open
+
     fun tiles(side: MatchSide): List<MatchTile> = if (side == MatchSide.LEFT) left else right
 
     fun tap(side: MatchSide, slot: Int): MatchStep {

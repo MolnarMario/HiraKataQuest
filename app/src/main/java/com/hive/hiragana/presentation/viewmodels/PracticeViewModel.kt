@@ -1223,13 +1223,19 @@ class PracticeViewModel(
     /**
      * Reading-flashcard "Also test meaning" toggle (words only). When on, a word
      * flashcard asks the reading first, then the meaning — in the SAME answer
-     * style (Typing → type it, Multiple choice → tap it). Persisted. Independent
+     * style (Type → type it, Choose → tap it). While matching, the current group
+     * of words starts over with or without its meanings. Persisted. Independent
      * of the reading quiz's own session-scoped meaning toggle.
      */
     fun setReadingMeaningPractice(enabled: Boolean) {
         if (enabled == _uiState.value.readingMeaningPractice) return
         settingsRepository.setReadingMeaningPractice(enabled)
-        _uiState.update { it.copy(readingMeaningPractice = enabled) }
+        _uiState.update {
+            it.copy(
+                readingMeaningPractice = enabled,
+                readingFlashcard = it.readingFlashcard?.restartMatchGroup(++quizRunSeq, enabled),
+            )
+        }
     }
 
     /**
@@ -1680,7 +1686,7 @@ class PracticeViewModel(
     // --- Countdown. It ends here, not in the composable: a job watches the
     // clock, and every quiz action checks it too, so a late tap adds nothing.
 
-    /** Numbers the quiz runs, also across closed quizzes (see [QuizState.begin]). */
+    /** Numbers the quiz runs and Match passes, also across closed ones (see [QuizState.begin]). */
     private var quizRunSeq = 0L
     private var countdownJob: Job? = null
 
@@ -1817,30 +1823,17 @@ class PracticeViewModel(
         }
     }
 
-    // --- Match. The board and its rules live in QuizState; only the waiting is done here.
+    // --- Match, in the quiz and in practice. The rules live in QuizRules; only the waiting is done here.
 
     private var matchRefillJob: Job? = null
 
-    /** One tap on the matching board. Returns what to tell the learner if it completed a try. */
+    /** One tap on the quiz's matching board. Returns what to tell the learner if it completed a try. */
     fun matchTap(side: MatchSide, slot: Int): MatchFeedback? {
         if (endQuizIfTimeUp()) return null
         val before = _uiState.value.quiz?.takeIf { it.stage == QuizStage.RUNNING } ?: return null
         val (quiz, event) = before.tapMatch(side, slot) ?: return null
         _uiState.update { it.copy(quiz = quiz) }
-        when (event) {
-            is MatchEvent.Wrong -> updateMatchAfter(MATCH_MARK_MILLIS, quiz) {
-                it.copy(match = it.match?.copy(board = it.match.board.clearWrong(event)))
-            }
-            is MatchEvent.Matched -> {
-                val match = quiz.match ?: return null
-                // The last pair always keeps its full time, the others share the limit.
-                val limit = match.freeSince?.takeIf { !match.board.isFinished }
-                    ?.let { it + MATCH_REFILL_MAX_MILLIS - elapsedTime() } ?: MATCH_MARK_MILLIS
-                matchRefillJob?.cancel()
-                matchRefillJob = updateMatchAfter(minOf(MATCH_MARK_MILLIS, limit), quiz) { it.continueMatch() }
-            }
-            else -> return null
-        }
+        if (!scheduleMatch(event, quiz.match)) return null
         // An item enters the results once, so it reaches the tally once.
         for (key in quiz.results.keys - before.results.keys) {
             val kana = quiz.items.first { it.key == key }.answer
@@ -1852,17 +1845,65 @@ class PracticeViewModel(
         return quiz.match?.feedback
     }
 
-    /** Applies [change] after [millis], unless the round [quiz] is in has ended by then. */
-    private fun updateMatchAfter(millis: Long, quiz: QuizState, change: (QuizState) -> QuizState): Job =
-        viewModelScope.launch {
-            delay(millis)
-            _uiState.update { state ->
-                val now = state.quiz
-                val sameRound = now != null && now.stage == QuizStage.RUNNING && now.runId == quiz.runId &&
-                    now.match?.roundIndex == quiz.match?.roundIndex
-                if (sameRound) state.copy(quiz = change(now!!)) else state
+    /** The same for the board in flashcard practice, where nothing is recorded. */
+    fun flashcardMatchTap(side: MatchSide, slot: Int): MatchFeedback? {
+        val (cards, event) = _uiState.value.readingFlashcard?.tapMatch(side, slot, elapsedTime()) ?: return null
+        _uiState.update { it.copy(readingFlashcard = cards) }
+        return if (scheduleMatch(event, cards.match)) cards.match?.feedback else null
+    }
+
+    /** Plans what follows a completed try. False if the tap didn't complete one. */
+    private fun scheduleMatch(event: MatchEvent, match: MatchQuiz?): Boolean {
+        if (match == null) return false
+        when (event) {
+            is MatchEvent.Wrong -> updateMatchAfter(MATCH_MARK_MILLIS, match) { state ->
+                state.copy(
+                    quiz = state.quiz?.let { it.copy(match = it.match?.clearWrong(event)) },
+                    readingFlashcard = state.readingFlashcard?.let { it.copy(match = it.match?.clearWrong(event)) },
+                )
             }
+            is MatchEvent.Matched -> {
+                // The last pair always keeps its full time, the others share the limit.
+                val limit = match.freeSince?.takeIf { !match.board.isFinished }
+                    ?.let { it + MATCH_REFILL_MAX_MILLIS - elapsedTime() } ?: MATCH_MARK_MILLIS
+                matchRefillJob?.cancel()
+                matchRefillJob = updateMatchAfter(minOf(MATCH_MARK_MILLIS, limit), match) { state ->
+                    state.copy(
+                        quiz = state.quiz?.continueMatch(),
+                        readingFlashcard = state.readingFlashcard
+                            ?.continueMatch(++quizRunSeq, state.readingMeaningPractice),
+                    )
+                }
+            }
+            else -> return false
         }
+        return true
+    }
+
+    /** Applies [change] after [millis], unless the round [match] is in has ended or was closed by then. */
+    private fun updateMatchAfter(
+        millis: Long,
+        match: MatchQuiz,
+        change: (PracticeUiState) -> PracticeUiState,
+    ): Job = viewModelScope.launch {
+        delay(millis)
+        _uiState.update { state ->
+            // Only one of the two is ever open, and a quiz keeps its last board in the summary.
+            val now = if (state.quiz != null) state.quiz.takeIf { it.stage == QuizStage.RUNNING }?.match
+            else state.readingFlashcard?.match
+            if (now?.runId == match.runId && now.roundIndex == match.roundIndex) change(state) else state
+        }
+    }
+
+    /** Flashcards: choose, type or match. See [withAnswerStyle] for where each one goes on. */
+    fun setFlashcardAnswerStyle(style: ReadingAnswerStyle) {
+        _uiState.update {
+            it.copy(
+                readingFlashcard = it.readingFlashcard
+                    ?.withAnswerStyle(style, ++quizRunSeq, it.readingMeaningPractice),
+            )
+        }
+    }
 
     fun openReadingFlashcardsForCharacter(character: HiraganaCharacter) {
         val state = _uiState.value

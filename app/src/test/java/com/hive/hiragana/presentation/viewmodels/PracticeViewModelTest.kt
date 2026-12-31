@@ -1949,6 +1949,252 @@ class PracticeViewModelTest {
         assertTrue(vm.quiz.pending.isEmpty())
     }
 
+    // ---- flashcard practice: Match ---------------------------------------
+
+    private val PracticeViewModel.cards get() = uiState.value.readingFlashcard!!
+    private val PracticeViewModel.board get() = cards.match!!.board
+
+    /** Practice over the first [count] kana or, with [words], words (kept in a set), opened on card [start]. */
+    private fun kotlinx.coroutines.test.TestScope.matchPractice(
+        count: Int,
+        start: Int = 0,
+        words: Boolean = false,
+        testMeaning: Boolean = false,
+        reading: FakeReadingProgressRepository = FakeReadingProgressRepository(),
+    ): PracticeViewModel {
+        val glyphs = "あいうえおかきくけこさしすせそたちつてとなにぬ"
+        val deck = glyphs.mapIndexed { i, glyph -> character("r$i", "$glyph", i + 1) }
+        val list = glyphs.take(count).map { VocabularyWord.fromKana("あ$it", "means $it") }
+        val vm = buildViewModel(
+            characters = if (words) deck else deck.take(count),
+            words = list,
+            readingProgressRepository = reading,
+        )
+        runCurrent()
+        vm.setReadingMeaningPractice(testMeaning)
+        if (words) vm.openReadingFlashcardsForWord(list[start]) else vm.openReadingFlashcardsForCharacter(deck[start])
+        assertEquals(ReadingAnswerStyle.CHOICE, vm.cards.answerStyle)
+        assertNull(vm.cards.match)
+        vm.setFlashcardAnswerStyle(ReadingAnswerStyle.MATCH)
+        return vm
+    }
+
+    private fun PracticeViewModel.tryCard(key: String, right: MatchTile): MatchFeedback? {
+        assertNull(flashcardMatchTap(MatchSide.LEFT, board.left.indexOfFirst { it.key == key }))
+        return flashcardMatchTap(MatchSide.RIGHT, board.right.indexOfFirst { it.id == right.id })
+    }
+
+    private fun PracticeViewModel.matchCard(key: String = board.left.open().first().key!!) =
+        tryCard(key, board.right.open().first { it.key == key })
+
+    private fun PracticeViewModel.missCard(key: String = board.left.open().first().key!!) =
+        tryCard(key, board.right.open().first { it.key != key })
+
+    private fun PracticeViewModel.freshBoard() = board.matchedCount == 0 && cards.match!!.feedback == null &&
+        MatchSide.entries.all { side -> board.tiles(side).all { it.state == MatchTileState.NORMAL } }
+
+    /** The keys on the left, in the order this pass asks them. */
+    private fun PracticeViewModel.passKeys() =
+        cards.match!!.rounds.filterNot { it.meaning }.flatMap { it.items }.map { it.key }
+
+    @Test
+    fun `match practice starts at the current card and goes on in shuffled passes`() = runTest(dispatcher) {
+        val reading = FakeReadingProgressRepository()
+        val vm = matchPractice(count = 12, start = 9, reading = reading)
+        val deckOrder = vm.cards.cards.map { it.key }
+        assertEquals(deckOrder.drop(9) + deckOrder.take(9), vm.passKeys())
+        // Three to the end of the deck, then on from its start.
+        assertEquals((deckOrder.drop(9) + deckOrder.take(2)).toSet(), vm.board.left.map { it.key }.toSet())
+        assertEquals(6, vm.board.right.size)
+        assertEquals(MatchFeedback("Not a match, try again"), vm.missCard())
+        pass(600)
+        assertEquals("Matched!", vm.matchCard()!!.text)
+        pass(600)
+        val orders = mutableSetOf(vm.passKeys())
+        repeat(3) { round ->
+            repeat(if (round == 0) 11 else 12) { vm.matchCard(); pass(if (vm.board.isFinished) 599 else 600) }
+            assertEquals(12, vm.cards.match!!.matchedPairs)
+            pass(1)
+            assertTrue(vm.freshBoard())
+            assertEquals(0, vm.cards.match!!.matchedPairs)
+            assertEquals(12, vm.cards.match!!.totalPairs)
+            assertEquals(deckOrder.toSet(), vm.passKeys().toSet())
+            orders += vm.passKeys()
+        }
+        assertTrue(orders.size > 2)
+        assertEquals(35, vm.cards.streak)
+        vm.closeReadingFlashcards()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.readingFlashcard)
+        assertTrue(reading.recorded.isEmpty())
+    }
+
+    @Test
+    fun `a one-card and a two-card set keep going in match practice`() = runTest(dispatcher) {
+        for (members in listOf(listOf("い"), listOf("い", "あ"))) {
+            val sets = FakePracticeSetRepository()
+            val id = sets.createSet("Few", PracticeSetType.CHARACTERS, Script.HIRAGANA, members)
+            val reading = FakeReadingProgressRepository()
+            val vm = buildViewModel(
+                characters = deck() + character("u", "う", 3) + character("e", "え", 4),
+                practiceSetRepository = sets, readingProgressRepository = reading,
+            )
+            runCurrent()
+            vm.openReadingFlashcardsForSet(id)
+            vm.setFlashcardAnswerStyle(ReadingAnswerStyle.MATCH)
+            repeat(3) {
+                assertEquals(members.size, vm.board.left.size)
+                // The options of a one-card set come from the rest of the script.
+                assertEquals(if (members.size == 1) 3 else 2, vm.board.right.size)
+                repeat(members.size) { assertNotNull(vm.matchCard()!!.kana); pass(600) }
+                assertTrue(vm.freshBoard())
+            }
+            vm.setFlashcardAnswerStyle(ReadingAnswerStyle.CHOICE)
+            assertTrue(vm.cards.current != null && !vm.cards.revealed)
+            vm.closeReadingFlashcards()
+            assertTrue(vm.uiState.value.pendingOpenSetsManager)
+            pass(1_000)
+            assertTrue(reading.recorded.isEmpty())
+        }
+    }
+
+    @Test
+    fun `leaving match goes to the first card not fully matched`() = runTest(dispatcher) {
+        val vm = matchPractice(count = 12, start = 9)
+        val order = vm.passKeys()
+        val opened = vm.cards.serial
+        vm.matchCard(order[0])
+        vm.matchCard(order[2])
+        // The refill is still waiting: it must not come back.
+        vm.setFlashcardAnswerStyle(ReadingAnswerStyle.TYPE)
+        assertNull(vm.cards.match)
+        assertEquals(order[1], vm.cards.current!!.key)
+        assertTrue(vm.cards.serial > opened)
+        assertNull(vm.flashcardMatchTap(MatchSide.LEFT, 0))
+        pass(1_000)
+        assertNull(vm.cards.match)
+        // Choose and Type share the card, as before.
+        val serial = vm.cards.serial
+        vm.setFlashcardAnswerStyle(ReadingAnswerStyle.CHOICE)
+        assertEquals(serial, vm.cards.serial)
+        // From a revealed card, Match starts at that card, and nothing stays revealed.
+        vm.flashcardReveal(true)
+        vm.setFlashcardAnswerStyle(ReadingAnswerStyle.MATCH)
+        assertFalse(vm.cards.revealed)
+        assertEquals(order[1], vm.passKeys().first())
+        // Tapping the selected type changes nothing.
+        val match = vm.cards.match
+        vm.setFlashcardAnswerStyle(ReadingAnswerStyle.MATCH)
+        assertEquals(match, vm.cards.match)
+    }
+
+    @Test
+    fun `a waiting refill or new pass never touches a newer practice board`() = runTest(dispatcher) {
+        for (count in listOf(12, 1)) {
+            val again = listOf<(PracticeViewModel) -> Unit>(
+                { vm ->
+                    vm.setFlashcardAnswerStyle(ReadingAnswerStyle.CHOICE)
+                    vm.setFlashcardAnswerStyle(ReadingAnswerStyle.MATCH)
+                },
+                { vm -> vm.setReadingMeaningPractice(!vm.uiState.value.readingMeaningPractice) },
+                { vm ->
+                    vm.closeReadingFlashcards()
+                    vm.openReadingFlashcardsForWord(vm.uiState.value.allWords.first())
+                    vm.setFlashcardAnswerStyle(ReadingAnswerStyle.MATCH)
+                },
+            )
+            for (restart in again) {
+                val vm = matchPractice(count, words = true)
+                vm.matchCard()
+                pass(300)
+                restart(vm)
+                val fresh = vm.cards.match!!
+                assertTrue(vm.freshBoard())
+                pass(1_000)
+                assertEquals(fresh, vm.cards.match)
+                if (count == 1) continue // one word alone has no wrong answer to pick
+                // A mark on the old board doesn't clear one on the new board early.
+                vm.missCard()
+                pass(300)
+                restart(vm)
+                vm.missCard()
+                pass(599)
+                assertEquals(1, vm.board.left.count { it.state == MatchTileState.WRONG })
+                pass(1)
+                assertEquals(0, vm.board.left.count { it.state == MatchTileState.WRONG })
+            }
+        }
+    }
+
+    @Test
+    fun `practice matches words to their readings and then to their meanings`() = runTest(dispatcher) {
+        val reading = FakeReadingProgressRepository()
+        val vm = matchPractice(count = 12, start = 3, words = true, testMeaning = true, reading = reading)
+        fun match() = vm.cards.match!!
+        assertEquals(listOf(6, 6, 6, 6), match().rounds.map { it.items.size })
+        assertEquals(24, match().totalPairs)
+        val order = vm.passKeys()
+        repeat(6) { vm.matchCard(); pass(600) }
+        assertTrue(match().round.meaning)
+        assertEquals(6, match().matchedPairs)
+        assertTrue(vm.board.right.all { it.text.startsWith("means ") })
+        // Only the first word is fully matched.
+        vm.matchCard(order[0])
+        vm.setFlashcardAnswerStyle(ReadingAnswerStyle.CHOICE)
+        assertEquals(order[1], vm.cards.current!!.key)
+
+        // A new pass runs through both groups and starts over with new ones.
+        vm.setFlashcardAnswerStyle(ReadingAnswerStyle.MATCH)
+        val pass = vm.passKeys()
+        repeat(24) { done ->
+            assertEquals(done, match().matchedPairs)
+            vm.matchCard()
+            pass(600)
+        }
+        assertEquals(0, match().matchedPairs)
+        assertEquals(0, match().roundIndex)
+        assertEquals(pass.toSet(), vm.passKeys().toSet())
+        assertTrue(reading.recorded.isEmpty())
+    }
+
+    @Test
+    fun `test meaning restarts the current group and keeps the earlier ones`() = runTest(dispatcher) {
+        val vm = matchPractice(count = 12, words = true, testMeaning = true)
+        fun match() = vm.cards.match!!
+        val order = vm.passKeys()
+        repeat(12) { vm.matchCard(); pass(600) } // the first group, both rounds
+        vm.matchCard()
+        assertEquals(13, match().matchedPairs)
+
+        vm.setReadingMeaningPractice(false)
+        assertTrue(vm.freshBoard())
+        assertFalse(match().round.meaning)
+        assertEquals(6, match().matchedPairs)
+        assertEquals(12, match().totalPairs)
+        assertEquals(order, vm.passKeys())
+        assertEquals(order.drop(6).toSet(), match().round.items.map { it.key }.toSet())
+
+        vm.matchCard()
+        vm.setReadingMeaningPractice(true)
+        assertEquals(12, match().matchedPairs)
+        assertEquals(24, match().totalPairs)
+        assertEquals(order.drop(6).toSet(), match().round.items.map { it.key }.toSet())
+
+        // Between the reading and the meaning round the whole group is still open.
+        repeat(6) { vm.matchCard(); if (it < 5) pass(600) }
+        vm.setReadingMeaningPractice(false)
+        assertEquals(6, match().matchedPairs)
+
+        // With the last pair of the pass matched, the next pass begins.
+        repeat(6) { vm.matchCard(); if (it < 5) pass(600) }
+        assertEquals(12, match().matchedPairs)
+        vm.setReadingMeaningPractice(true)
+        assertEquals(0, match().matchedPairs)
+        pass(1_000)
+        assertTrue(vm.freshBoard())
+        assertEquals(24, match().totalPairs)
+    }
+
     // ---- quiz: Match -----------------------------------------------------
 
     private val PracticeViewModel.match get() = quiz.match!!

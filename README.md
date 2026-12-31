@@ -69,7 +69,8 @@ behind progress.
   options, type the answer, or match pairs on a board, and optionally get
   tested on a word's meaning.
 - **Flashcards** that flip from the printed form to the reading, the
-  meaning and audio, with an optional field to type the reading.
+  meaning and audio. Choose the reading, type it, or match pairs for as long
+  as you like. Flashcards never change your scores.
 - **"Looks different in print."** さ, き and り join their strokes in print
   but not by hand. Wherever one is on screen, a chip shows both forms side by
   side.
@@ -139,7 +140,7 @@ progress is kept. Every release and its notes are on the
 3. **Take the guide away.** Hide the ghost with the あ button in the controls
    strip, or tap **Quiz me** in the Library to write from the romaji alone.
 4. **Try reading.** Switch to Reading and run a quiz in either direction, or
-   flip through flashcards.
+   tap any kana to practise it with flashcards.
 5. **Set your scope.** The Options sheet in the Library switches between
    hiragana and katakana, adds voiced, combined or extended kana, and holds
    memory hints, the kanji reference, scoring mode and dark mode.

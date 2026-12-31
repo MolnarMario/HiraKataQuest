@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -58,6 +59,7 @@ import com.hive.hiragana.domain.model.KanaUnits
 import com.hive.hiragana.drawing.canvas.ONE_LINE_MAX
 import com.hive.hiragana.presentation.theme.LocalKanaColors
 import com.hive.hiragana.presentation.theme.correctColor
+import kotlin.math.floor
 
 /** What a column of the matching board holds; it decides font and size. */
 enum class MatchTextKind { KANA, READING, MEANING }
@@ -81,6 +83,7 @@ internal fun matchTileTag(side: MatchSide, slot: Int) = "match-${side.name.lower
  * taps as (side, slot). It keeps no game state and starts no timers.
  *
  * [round] must change with every new round, so the new tiles all fade in.
+ * [missColor] replaces the theme's error colors on a wrong pair.
  */
 @Composable
 fun MatchBoardView(
@@ -90,11 +93,14 @@ fun MatchBoardView(
     onTap: (MatchSide, Int) -> Unit,
     modifier: Modifier = Modifier,
     round: Any = Unit,
+    missColor: Color? = null,
 ) {
     BoxWithConstraints(modifier) {
         val slots = maxOf(board.right.size, board.left.size, 1)
         val tileHeight = ((maxHeight - TileGap * (slots - 1)) / slots)
             .coerceIn(MinTileHeight, MaxTileHeight)
+            // Whole pixels, or rounding up pushes the last tile past the edge.
+            .let { with(LocalDensity.current) { floor(it.toPx()).toDp() } }
         key(round) {
             Row(
                 modifier = Modifier
@@ -121,6 +127,7 @@ fun MatchBoardView(
                                 MatchTileView(
                                     tile = tile,
                                     kind = if (side == MatchSide.LEFT) leftKind else rightKind,
+                                    missColor = missColor,
                                     onClick = { onTap(side, slot) },
                                     modifier = slotModifier,
                                 )
@@ -137,6 +144,7 @@ fun MatchBoardView(
 private fun MatchTileView(
     tile: MatchTile,
     kind: MatchTextKind,
+    missColor: Color?,
     onClick: () -> Unit,
     modifier: Modifier,
 ) {
@@ -176,9 +184,9 @@ private fun MatchTileView(
             border = BorderStroke(1.dp, green)
         }
         MatchTileState.WRONG -> {
-            container = scheme.errorContainer
-            content = scheme.onErrorContainer
-            border = BorderStroke(1.dp, scheme.error)
+            container = missColor?.copy(alpha = 0.16f)?.compositeOver(scheme.background) ?: scheme.errorContainer
+            content = missColor ?: scheme.onErrorContainer
+            border = BorderStroke(1.dp, missColor ?: scheme.error)
         }
         else -> {
             container = scheme.background
