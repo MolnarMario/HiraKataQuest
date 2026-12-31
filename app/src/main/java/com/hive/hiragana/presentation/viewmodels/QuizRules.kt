@@ -1,11 +1,17 @@
 package com.hive.hiragana.presentation.viewmodels
 
+import com.hive.hiragana.domain.matching.MatchBoard
+import com.hive.hiragana.domain.matching.MatchEvent
+import com.hive.hiragana.domain.matching.MatchPair
+import com.hive.hiragana.domain.matching.MatchSide
 import com.hive.hiragana.domain.model.HiraganaCharacter
 import com.hive.hiragana.domain.model.KanaUnits
 import com.hive.hiragana.domain.model.KanjiForm
 import com.hive.hiragana.domain.model.KanjiUsage
 import com.hive.hiragana.domain.model.SpecialKana
+import com.hive.hiragana.domain.model.StreakEncouragement
 import com.hive.hiragana.domain.model.VocabularyWord
+import kotlin.random.Random
 
 /** Stage of the library-launched "Quiz me!" overlay. */
 enum class QuizStage { SETUP, RUNNING, SUMMARY }
@@ -13,8 +19,8 @@ enum class QuizStage { SETUP, RUNNING, SUMMARY }
 /** Which track a quiz belongs to — Writing (handwriting) or Reading (recall). */
 enum class QuizKind { WRITING, READING }
 
-/** How the learner answers a READING quiz item. */
-enum class ReadingAnswerStyle { CHOICE, TYPE }
+/** How the learner answers a READING quiz: item by item, or pairs on a [MatchBoard]. */
+enum class ReadingAnswerStyle { CHOICE, TYPE, MATCH }
 
 /**
  * The clock a quiz runs against, picked on the setup card. [STOPWATCH] counts
@@ -183,8 +189,8 @@ data class QuizState(
     // scope (the original behaviour); otherwise a saved practice set's id.
     val selectedSetId: Long? = null,
     // Reading-quiz configuration (ignored by writing quizzes). READING shows the
-    // printed glyph and asks for the reading; answered by multiple choice or by
-    // typing romaji; words optionally also test the English meaning.
+    // printed glyph and asks for the reading; answered by multiple choice, by
+    // typing romaji or by matching; words optionally also test the English meaning.
     val kind: QuizKind = QuizKind.WRITING,
     val readingAnswerStyle: ReadingAnswerStyle = ReadingAnswerStyle.CHOICE,
     // Which way round the reading quiz asks: see [ReadingDirection]. The default
@@ -230,6 +236,9 @@ data class QuizState(
     // Items the learner chose to pass over. After a timeout this tells
     // "Skipped" from "Not reached".
     val skippedKeys: Set<String> = emptySet(),
+    // The board of a running or finished Match quiz, which has no current
+    // item; null for every other quiz.
+    val match: MatchQuiz? = null,
 ) {
     val current: QuizItem? get() = items.getOrNull(index)
 
@@ -238,7 +247,7 @@ data class QuizState(
             20
         } else {
             val answer = when (readingAnswerStyle) {
-                ReadingAnswerStyle.CHOICE -> 5
+                ReadingAnswerStyle.CHOICE, ReadingAnswerStyle.MATCH -> 5
                 ReadingAnswerStyle.TYPE -> 8
             }
             answer + if (wordSource && readingTestMeaning) 5 else 0
@@ -289,13 +298,134 @@ data class QuizState(
             startedAtMillis = if (timerMode == QuizTimerMode.STOPWATCH) elapsedTime() else null,
             elapsedMillis = null, remainingMillis = null, countdownSince = null,
             countdownPaused = false, lastSeconds = false, timedOut = false,
-            streak = 0, streakMessage = null,
-        )
+            streak = 0, streakMessage = null, match = null,
+        ).withMatchBoard()
         if (timerMode != QuizTimerMode.COUNTDOWN) return run
         return run.copy(remainingMillis = run.timeLimitSeconds * 1000L).startCountdown()
     }
 
     val isLast: Boolean get() = index >= items.size - 1
+}
+
+// --- Match: the reading quiz on the two-column board.
+
+/** With meanings, words are matched in groups of up to this many. */
+private const val MATCH_GROUP_MAX = 10
+
+/** One round on the board: [items] go with their readings, or with their English [meaning]s. */
+data class MatchRound(val items: List<QuizItem>, val meaning: Boolean)
+
+/** What the latest try says above the board. [kana] is what a right pair spells, null after a wrong one. */
+data class MatchFeedback(val text: String, val kana: String? = null)
+
+/** The [rounds] of a Match quiz and the [board] of the current one. */
+data class MatchQuiz(
+    val rounds: List<MatchRound>,
+    val board: MatchBoard,
+    val roundIndex: Int = 0,
+    /** Null until the first try of a round; the screen then says what to do. */
+    val feedback: MatchFeedback? = null,
+    /** When the first slot since the last refill came free. */
+    val freeSince: Long? = null,
+) {
+    val round: MatchRound get() = rounds[roundIndex]
+    val isLastRound: Boolean get() = roundIndex == rounds.lastIndex
+
+    // A word with a meaning counts as two pairs.
+    val matchedPairs: Int get() = rounds.take(roundIndex).sumOf { it.items.size } + board.matchedCount
+    val totalPairs: Int get() = rounds.sumOf { it.items.size }
+}
+
+/**
+ * Without meanings one round holds every item. With them, groups of nearly
+ * equal size are matched to their readings first and then to their meanings.
+ */
+internal fun matchRounds(items: List<QuizItem>, withMeanings: Boolean): List<MatchRound> {
+    if (!withMeanings) return listOf(MatchRound(items, meaning = false))
+    val groups = (items.size + MATCH_GROUP_MAX - 1) / MATCH_GROUP_MAX
+    fun start(group: Int) = (group * items.size + groups - 1) / groups
+    return (0 until groups).flatMap { group ->
+        val words = items.subList(start(group), start(group + 1))
+        listOf(MatchRound(words, meaning = false), MatchRound(words, meaning = true))
+    }
+}
+
+private fun QuizState.withMatchBoard(): QuizState {
+    if (kind != QuizKind.READING || readingAnswerStyle != ReadingAnswerStyle.MATCH) return this
+    val rounds = matchRounds(items, withMeanings = readingTestMeaning && items.all { it.subtitle != null })
+    return copy(match = MatchQuiz(rounds, matchBoard(rounds.first())))
+}
+
+/** The kana stand on the left, or the readings in a Romaji to kana quiz, also in the meaning round. */
+private fun QuizState.matchBoard(round: MatchRound): MatchBoard {
+    val reverse = readingDirection == ReadingDirection.ROMAJI_TO_KANA
+    val pairs = round.items.map { item ->
+        val (prompt, answer) =
+            if (reverse) item.recallPrompt to item.answer else item.answer to item.recallPrompt
+        MatchPair(item.key, prompt, if (round.meaning) item.subtitle.orEmpty() else answer)
+    }
+    // The pools hold plain readings, so "wi" could stand next to "wi · combination".
+    val ownReadings = round.items.flatMapTo(mutableSetOf()) { listOf(it.prompt, it.recallPrompt) }
+    val pool = when {
+        round.meaning -> options.meanings
+        reverse -> options.glyphs
+        else -> options.readings
+    }
+    return MatchBoard.create(pairs, pool.filter { it !in ownReadings }, Random.Default)
+}
+
+/**
+ * One tap on the matching board, or null without one. An item is wrong from
+ * its first miss on, and right once all its pairs were matched without one, so
+ * its first entry in [QuizState.results] is final. The last pair stops the clock.
+ */
+internal fun QuizState.tapMatch(side: MatchSide, slot: Int): Pair<QuizState, MatchEvent>? {
+    val match = match ?: return null
+    val (board, event) = match.board.tap(side, slot)
+    val tapped = when (event) {
+        is MatchEvent.Wrong -> copy(
+            match = match.copy(board = board, feedback = MatchFeedback("Not a match, try again")),
+            results = results + (event.key to 0),
+            submittedKeys = submittedKeys + event.key,
+            streak = 0,
+        )
+        is MatchEvent.Matched -> {
+            val clean = if (event.missedBefore) streak else streak + 1
+            val text = if (event.missedBefore) "Matched!"
+            else StreakEncouragement.messageFor(clean, correct = true, previous = match.feedback?.text)
+            val next = match.copy(
+                board = board,
+                feedback = MatchFeedback(text, kana = items.first { it.key == event.key }.answer),
+                freeSince = match.freeSince ?: elapsedTime(),
+            )
+            // With meanings, a word is only done in its second round.
+            val done = (match.round.meaning || match.rounds.size == 1) && event.key !in results
+            val matched = copy(
+                match = next,
+                results = if (done) results + (event.key to 100) else results,
+                submittedKeys = if (done) submittedKeys + event.key else submittedKeys,
+                streak = clean,
+            )
+            if (!board.isFinished || !match.isLastRound) matched
+            else matched.stopCountdown().copy(elapsedMillis = startedAtMillis?.let { elapsedTime() - it })
+        }
+        else -> copy(match = match.copy(board = board))
+    }
+    return tapped to event
+}
+
+/** What follows the latest matches: new tiles, the next round, or the summary after the last one. */
+internal fun QuizState.continueMatch(): QuizState {
+    val match = match ?: return this
+    return when {
+        !match.board.isFinished ->
+            copy(match = match.copy(board = match.board.refill(Random.Default), freeSince = null))
+        match.isLastRound -> copy(stage = QuizStage.SUMMARY)
+        else -> {
+            val next = match.roundIndex + 1
+            copy(match = MatchQuiz(match.rounds, matchBoard(match.rounds[next]), next))
+        }
+    }
 }
 
 /** Preserve the actual reading for typed answers and add cues only to recall prompts. */

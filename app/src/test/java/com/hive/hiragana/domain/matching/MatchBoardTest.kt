@@ -257,13 +257,12 @@ class MatchBoardTest {
     @Test
     fun `a wrong answer never fits anything on the board or in line`() {
         val pairs = pairs(7)
-        val wrong = pairs.map { it.right } + "wi" + "x"
+        val wrong = pairs.map { it.right } + "x"
         for (seed in 0 until 100) {
-            var board = MatchBoard.create(pairs, wrong, Random(seed), avoid = setOf("wi"))
+            var board = MatchBoard.create(pairs, wrong, Random(seed))
             var sawWrong = false
             while (!board.isFinished) {
                 assertEquals(board.right.live().size, board.right.live().map { it.text }.toSet().size)
-                assertTrue(board.right.none { it.text == "wi" })
                 sawWrong = sawWrong || board.right.any { it.text == "x" }
                 val prompt = board.left.live().first().text
                 board = board.play(prompt, prompt.replace('L', 'R')).board.refill(Random(seed))

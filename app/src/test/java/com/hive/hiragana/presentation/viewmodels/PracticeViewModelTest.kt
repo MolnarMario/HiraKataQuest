@@ -7,6 +7,9 @@ import com.hive.hiragana.domain.update.UpdateState
 import com.hive.hiragana.domain.model.DefaultSetSpec
 import com.hive.hiragana.domain.audio.PronunciationPlayer
 import com.hive.hiragana.domain.audio.VoiceStatus
+import com.hive.hiragana.domain.matching.MatchSide
+import com.hive.hiragana.domain.matching.MatchTile
+import com.hive.hiragana.domain.matching.MatchTileState
 import com.hive.hiragana.domain.model.AppMode
 import com.hive.hiragana.domain.model.AppearanceMode
 import com.hive.hiragana.domain.model.CharacterForm
@@ -53,6 +56,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -1663,6 +1667,9 @@ class PracticeViewModelTest {
         assertEquals(30, vm.quiz.timeLimitSeconds) // 2 x (5 + 5)
         vm.setReadingTestMeaning(false)
         assertEquals(15, vm.quiz.timeLimitSeconds) // 2 x 5
+        vm.setReadingAnswerStyle(ReadingAnswerStyle.MATCH)
+        vm.setReadingTestMeaning(true)
+        assertEquals(30, vm.quiz.timeLimitSeconds) // 2 x (5 + 5)
 
         vm.openQuiz(kind = QuizKind.WRITING)
         assertEquals(105, vm.quiz.timeLimitSeconds) // 5 x 20
@@ -1940,6 +1947,322 @@ class PracticeViewModelTest {
         runCurrent()
         assertTrue(item.key in vm.quiz.results)
         assertTrue(vm.quiz.pending.isEmpty())
+    }
+
+    // ---- quiz: Match -----------------------------------------------------
+
+    private val PracticeViewModel.match get() = quiz.match!!
+
+    private fun kotlinx.coroutines.test.TestScope.matchQuiz(
+        items: Int,
+        reading: FakeReadingProgressRepository = FakeReadingProgressRepository(),
+        setUp: PracticeViewModel.() -> Unit = {},
+    ): PracticeViewModel {
+        val glyphs = "あいうえおかきくけこさしすせそ"
+        val vm = buildViewModel(
+            characters = glyphs.mapIndexed { i, glyph -> character("r$i", "$glyph", i + 1) },
+            readingProgressRepository = reading,
+        )
+        runCurrent()
+        vm.openQuiz(kind = QuizKind.READING)
+        vm.setQuizCount(items)
+        vm.setReadingAnswerStyle(ReadingAnswerStyle.MATCH)
+        vm.setUp()
+        vm.startQuiz()
+        runCurrent()
+        return vm
+    }
+
+    /** A Match quiz over [count] words, also asking their meanings. */
+    private fun kotlinx.coroutines.test.TestScope.matchWordQuiz(
+        count: Int,
+        reading: FakeReadingProgressRepository = FakeReadingProgressRepository(),
+        setUp: PracticeViewModel.() -> Unit = {},
+    ): PracticeViewModel {
+        val sets = FakePracticeSetRepository()
+        val words = "あいうえおかきくけこさしすせそ".take(count).map { VocabularyWord.fromKana("あ$it", "means $it") }
+        val vm = buildViewModel(
+            characters = "あいうえおかきくけこさしすせそ".mapIndexed { i, glyph -> character("r$i", "$glyph", i + 1) },
+            words = words, practiceSetRepository = sets, readingProgressRepository = reading,
+        )
+        backgroundScope.launch { sets.createSet("Words", PracticeSetType.WORDS, Script.HIRAGANA, words.map { it.kana }) }
+        runCurrent()
+        vm.openQuiz(vm.uiState.value.practiceSets.single().id, QuizKind.READING)
+        vm.setQuizCount(count)
+        vm.setReadingAnswerStyle(ReadingAnswerStyle.MATCH)
+        vm.setReadingTestMeaning(true)
+        vm.setUp()
+        vm.startQuiz()
+        runCurrent()
+        return vm
+    }
+
+    private fun List<MatchTile>.open() = filter { it.state == MatchTileState.NORMAL }
+
+    private fun PracticeViewModel.tapPair(leftKey: String, right: MatchTile): MatchFeedback? {
+        assertNull(matchTap(MatchSide.LEFT, match.board.left.indexOfFirst { it.key == leftKey }))
+        return matchTap(MatchSide.RIGHT, match.board.right.indexOfFirst { it.id == right.id })
+    }
+
+    /** Matches [key], or the first prompt on the board. */
+    private fun PracticeViewModel.matchPair(key: String = match.board.left.open().first().key!!): MatchFeedback? =
+        tapPair(key, match.board.right.open().first { it.key == key })
+
+    private fun PracticeViewModel.missPair(key: String = match.board.left.open().first().key!!): MatchFeedback? =
+        tapPair(key, match.board.right.open().first { it.key != key })
+
+    private fun PracticeViewModel.matchedTiles() = match.board.left.count { it.state == MatchTileState.MATCHED }
+
+    @Test
+    fun `a match quiz runs to its summary and records each kana once`() = runTest(dispatcher) {
+        for (direction in ReadingDirection.entries) {
+            val reading = FakeReadingProgressRepository()
+            val vm = matchQuiz(items = 8, reading = reading) {
+                setReadingDirection(direction)
+                setTimerMode(QuizTimerMode.STOPWATCH)
+            }
+            assertEquals(5, vm.match.board.left.size)
+            assertEquals(6, vm.match.board.right.size)
+            val kana = if (direction == ReadingDirection.KANA_TO_ROMAJI) vm.match.board.left else vm.match.board.right
+            assertTrue(kana.all { it.text in "あいうえおかきくけこさしすせそ" })
+
+            // Two misses on one item and one on another.
+            val (first, second) = vm.match.board.left.map { it.key!! }
+            for (key in listOf(first, second, first)) {
+                assertNull(vm.missPair(key)!!.kana)
+                pass(600)
+            }
+            assertEquals(mapOf(first to 0, second to 0), vm.quiz.results)
+            assertEquals(MatchFeedback("Matched!", vm.quiz.items.first { it.key == first }.answer), vm.matchPair(first))
+            assertEquals(0, vm.quiz.streak)
+            pass(600)
+            repeat(7) {
+                assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+                assertNotNull(vm.matchPair()!!.kana)
+                pass(if (it < 6) 600 else 599)
+            }
+            assertEquals(6, vm.quiz.streak)
+            assertEquals(8, vm.match.matchedPairs)
+            assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+            pass(1)
+            assertEquals(QuizStage.SUMMARY, vm.quiz.stage)
+            // The clock stopped at the last pair.
+            assertEquals(9 * 600L + 600, vm.quiz.elapsedMillis)
+            assertEquals(6, vm.quiz.results.values.count { it == 100 })
+            assertEquals(vm.quiz.items.map { it.answer }.toSet(), reading.recorded.map { it.itemKey }.toSet())
+            assertEquals(8, reading.recorded.size)
+            assertEquals(2, reading.recorded.count { !it.correct })
+            assertTrue(reading.recorded.none { it.typed })
+        }
+    }
+
+    @Test
+    fun `new tiles wait for the latest match but never too long`() = runTest(dispatcher) {
+        val vm = matchQuiz(items = 15)
+        vm.matchPair()
+        pass(599)
+        assertEquals(1, vm.matchedTiles())
+        vm.matchPair() // at 599, so the refill moves to 1199
+        pass(599)
+        assertEquals(2, vm.matchedTiles())
+        vm.matchPair() // at 1198, and 1200 is the limit
+        pass(1)
+        assertEquals(3, vm.matchedTiles())
+        pass(1)
+        assertEquals(0, vm.matchedTiles())
+        assertEquals(5, vm.match.board.left.open().size)
+        // The limit starts over with the next match.
+        vm.matchPair()
+        pass(599)
+        assertEquals(1, vm.matchedTiles())
+        pass(1)
+        assertEquals(0, vm.matchedTiles())
+    }
+
+    @Test
+    fun `a wrong pair is marked for 600ms while the rest stays usable`() = runTest(dispatcher) {
+        val vm = matchQuiz(items = 5)
+        val key = vm.match.board.left.first().key!!
+        assertEquals(MatchFeedback("Not a match, try again"), vm.missPair(key))
+        pass(300)
+        val other = vm.match.board.right.open().first { it.key != null && it.key != key }.key!!
+        assertNotNull(vm.matchPair(other)!!.kana)
+        pass(299)
+        assertEquals(1, vm.match.board.left.count { it.state == MatchTileState.WRONG })
+        pass(1)
+        assertEquals(0, vm.match.board.left.count { it.state == MatchTileState.WRONG })
+        assertEquals("Matched!", vm.matchPair(key)!!.text)
+    }
+
+    @Test
+    fun `eleven words with meanings are matched in groups of six and five`() = runTest(dispatcher) {
+        val reading = FakeReadingProgressRepository()
+        val vm = matchWordQuiz(11, reading)
+        assertEquals(listOf(6, 6, 5, 5), vm.match.rounds.map { it.items.size })
+        assertEquals(listOf(false, true, false, true), vm.match.rounds.map { it.meaning })
+        assertEquals(22, vm.match.totalPairs)
+        val missedReading = vm.match.rounds[0].items[0].key
+        val missedMeaning = vm.match.rounds[2].items[1].key
+        val prompts = mutableMapOf<Int, MutableSet<String>>()
+        while (vm.quiz.stage == QuizStage.RUNNING) {
+            val round = vm.match.roundIndex
+            prompts.getOrPut(round) { mutableSetOf() } += vm.match.board.left.open().map { it.text }
+            // Matching a reading counts nothing yet: only the first group is done here.
+            if (round == 2) assertEquals(6, reading.recorded.size)
+            val onBoard = vm.match.board.left.open().map { it.key!! }
+            for ((missRound, key) in listOf(0 to missedReading, 3 to missedMeaning)) {
+                if (round == missRound && key in onBoard && vm.quiz.results[key] == null) {
+                    vm.missPair(key)
+                    pass(600)
+                }
+            }
+            vm.matchPair()
+            pass(600)
+        }
+        assertEquals(prompts[0], prompts[1])
+        assertEquals(prompts[2], prompts[3])
+        assertEquals(setOf(missedReading, missedMeaning), vm.quiz.results.filterValues { it == 0 }.keys)
+        assertEquals(9, vm.quiz.results.values.count { it == 100 })
+        assertEquals(11, reading.recorded.size)
+        assertEquals(setOf(missedReading, missedMeaning), reading.recorded.filter { !it.correct }.map { it.itemKey }.toSet())
+    }
+
+    @Test
+    fun `match groups are nearly equal`() {
+        val items = List(100) { CharQuizItem(character("$it", "あ", it)) }
+        for (count in 1..100) {
+            val sizes = matchRounds(items.take(count), withMeanings = true).filter { it.meaning }.map { it.items.size }
+            assertEquals(count, sizes.sum())
+            assertTrue(sizes.max() <= 10 && sizes.max() - sizes.min() <= 1)
+            assertEquals((count + 9) / 10, sizes.size)
+        }
+    }
+
+    @Test
+    fun `at zero a missed pair is wrong and an unfinished one not reached`() = runTest(dispatcher) {
+        val reading = FakeReadingProgressRepository()
+        val vm = matchWordQuiz(3, reading) {
+            setTimerMode(QuizTimerMode.COUNTDOWN)
+            setTimeLimit(15)
+        }
+        val (missed, open, done) = vm.quiz.items.map { it.key }
+        vm.missPair(missed)
+        pass(600)
+        repeat(3) { vm.matchPair() }
+        pass(600)
+        assertTrue(vm.match.round.meaning)
+        assertNull(vm.match.feedback)
+        assertEquals(setOf(missed), vm.quiz.results.keys)
+        vm.matchPair(done)
+        pass(13_800)
+        assertTrue(vm.quiz.timedOut)
+        assertEquals(mapOf(missed to 0, done to 100), vm.quiz.results)
+        assertEquals(listOf(open), listOf(missed, open, done).filter { vm.quiz.notReached(it) })
+        assertNull(vm.matchTap(MatchSide.LEFT, 0))
+        pass(5_000)
+        assertEquals(2, reading.recorded.size)
+        vm.retryWrong()
+        assertEquals(setOf(missed, open), vm.quiz.items.map { it.key }.toSet())
+    }
+
+    @Test
+    fun `the countdown stops at the last pair`() = runTest(dispatcher) {
+        val vm = matchQuiz(items = 2) { setTimerMode(QuizTimerMode.COUNTDOWN) }
+        // A missed item is answered but still on the board, so the clock runs on.
+        for (key in vm.quiz.items.map { it.key }) vm.missPair(key).also { pass(600) }
+        assertNotNull(vm.quiz.countdownSince)
+        vm.matchPair()
+        pass(13_700) // 14.9 of 15 seconds
+        vm.matchPair()
+        pass(599)
+        assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+        pass(1)
+        assertEquals(QuizStage.SUMMARY, vm.quiz.stage)
+        assertFalse(vm.quiz.timedOut)
+        assertEquals(100L, vm.quiz.timeLeftMillis())
+    }
+
+    @Test
+    fun `a waiting refill or summary never touches a newer run`() = runTest(dispatcher) {
+        // Closed during a refill, then during the wait for the summary.
+        for (items in listOf(8, 1)) {
+            val vm = matchQuiz(items)
+            vm.matchPair()
+            pass(300)
+            vm.closeQuiz()
+            pass(300)
+            assertNull(vm.uiState.value.quiz)
+
+            // Closed and started again within the wait.
+            vm.openQuiz(kind = QuizKind.READING)
+            vm.setQuizCount(items)
+            vm.setReadingAnswerStyle(ReadingAnswerStyle.MATCH)
+            vm.startQuiz()
+            vm.matchPair()
+            pass(100)
+            vm.closeQuiz()
+            vm.openQuiz(kind = QuizKind.READING)
+            vm.setQuizCount(items)
+            vm.setReadingAnswerStyle(ReadingAnswerStyle.MATCH)
+            vm.startQuiz()
+            vm.matchPair()
+            pass(599)
+            assertEquals(1, vm.matchedTiles())
+            assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+            pass(1)
+            if (items == 1) assertEquals(QuizStage.SUMMARY, vm.quiz.stage)
+            else assertEquals(0, vm.matchedTiles())
+        }
+    }
+
+    @Test
+    fun `a retake keeps matching and its direction even for one item`() = runTest(dispatcher) {
+        val vm = matchQuiz(items = 3) { setReadingDirection(ReadingDirection.ROMAJI_TO_KANA) }
+        val missed = vm.quiz.items.first().key
+        vm.missPair(missed)
+        pass(600)
+        repeat(3) { vm.matchPair(); pass(600) }
+        vm.retryWrong()
+        assertEquals(listOf(missed), vm.quiz.items.map { it.key })
+        assertEquals(1, vm.match.board.left.size)
+        assertEquals(3, vm.match.board.right.size)
+        assertEquals(vm.quiz.items.single().prompt, vm.match.board.left.single().text)
+        assertTrue(vm.quiz.results.isEmpty())
+        vm.matchPair()
+        pass(600)
+        assertEquals(mapOf(missed to 100), vm.quiz.results)
+        vm.startQuiz() // Quiz again
+        assertEquals(3, vm.quiz.items.size)
+        assertEquals(0, vm.match.matchedPairs)
+    }
+
+    @Test
+    fun `marks and kana that share a romaji get their own labels`() = runTest(dispatcher) {
+        fun kana(id: String, glyph: String, romaji: String) = character(id, glyph, 1).copy(romaji = romaji)
+        val vm = buildViewModel(
+            characters = listOf(
+                kana("1", "ウィ", "wi"), kana("2", "ヰ", "wi"), kana("3", "ー", "-"), kana("4", "ア", "a"),
+            ).map { it.copy(script = Script.KATAKANA) },
+        )
+        runCurrent()
+        vm.setActiveScript(Script.KATAKANA)
+        vm.setIncludeExtended(true)
+        runCurrent()
+        vm.openQuiz(kind = QuizKind.READING)
+        vm.setQuizCount(4)
+        vm.setReadingAnswerStyle(ReadingAnswerStyle.MATCH)
+        vm.startQuiz()
+        assertEquals(
+            setOf("wi · combination", "wi · historical kana", "long vowel", "a"),
+            vm.match.board.right.map { it.text }.toSet(),
+        )
+        // The plain "wi" of the pool must not stand next to one of them.
+        repeat(20) {
+            vm.setQuizCount(2)
+            vm.startQuiz()
+            val asksWi = vm.quiz.items.any { it.prompt == "wi" }
+            assertFalse(asksWi && vm.match.board.right.any { it.text == "wi" })
+        }
     }
 
     @Test

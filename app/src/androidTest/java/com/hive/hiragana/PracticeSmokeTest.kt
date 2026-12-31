@@ -4,10 +4,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
+import com.hive.hiragana.domain.matching.MatchSide
+import com.hive.hiragana.domain.matching.MatchTileState
 import com.hive.hiragana.domain.model.AppMode
 import com.hive.hiragana.domain.model.AppearanceMode
 import com.hive.hiragana.domain.model.PracticeSetType
 import com.hive.hiragana.domain.model.Script
+import com.hive.hiragana.presentation.components.matchTileTag
 import com.hive.hiragana.presentation.viewmodels.*
 import org.junit.Assert.*
 import org.junit.Before
@@ -99,6 +102,55 @@ class PracticeSmokeTest {
         ui.onNodeWithText("Time's up").assertIsDisplayed()
         ui.onNodeWithText("1 correct · 0 wrong · 3 not reached").assertIsDisplayed()
         ui.onNodeWithText("Time limit 0:15").assertIsDisplayed()
+    }
+
+    @Test
+    fun matchingQuizFromTheSetupCardToItsSummary() {
+        val words = listOf("あか", "ねこ", "よろしくおねがいします")
+            .associateWith { kana -> vm.uiState.value.allWords.first { it.kana == kana }.meaning }
+        ui.runOnIdle {
+            vm.setAppMode(AppMode.READING)
+            vm.setActiveScript(Script.HIRAGANA)
+            vm.savePracticeSet("Match words", PracticeSetType.WORDS, Script.HIRAGANA, words.keys.toList())
+        }
+        ui.waitUntil(10_000) { vm.uiState.value.practiceSets.any { it.name == "Match words" } }
+        ui.runOnIdle {
+            vm.openQuiz(vm.uiState.value.practiceSets.first { it.name == "Match words" }.id, QuizKind.READING)
+        }
+        ui.onNodeWithText("Match").performScrollTo().performClick()
+        ui.onNodeWithText("Hints during the quiz").assertDoesNotExist()
+        ui.onNodeWithText("Also test meaning").performScrollTo().performClick()
+        ui.onNodeWithText("Start quiz").performClick()
+        ui.onNodeWithText("Match 0/6").assertIsDisplayed()
+
+        fun board() = vm.uiState.value.quiz!!.match!!.board
+        fun tap(side: MatchSide, text: String) = ui
+            .onNodeWithTag(matchTileTag(side, board().tiles(side).indexOfFirst { it.text == text }))
+            .performClick()
+        val readings = vm.uiState.value.quiz!!.items.associate { it.answer to it.prompt }
+
+        ui.onNodeWithText("Match each word to its reading").assertIsDisplayed()
+        tap(MatchSide.LEFT, "あか")
+        tap(MatchSide.RIGHT, readings.getValue("ねこ"))
+        ui.onNodeWithText("Not a match, try again").assertIsDisplayed()
+        // The mark goes away by itself, also across a recreated Activity.
+        ui.activityRule.scenario.recreate()
+        ui.waitUntil(5_000) { board().left.none { it.state == MatchTileState.WRONG } }
+        for ((kana, reading) in readings) {
+            tap(MatchSide.RIGHT, reading)
+            tap(MatchSide.LEFT, kana)
+        }
+        ui.waitUntil(5_000) { vm.uiState.value.quiz!!.match!!.roundIndex == 1 }
+        ui.onNodeWithText("Match each word to its meaning").assertIsDisplayed()
+        for ((kana, meaning) in words) {
+            tap(MatchSide.LEFT, kana)
+            tap(MatchSide.RIGHT, meaning)
+        }
+        ui.waitUntil(5_000) { vm.uiState.value.quiz!!.stage == QuizStage.SUMMARY }
+        ui.onNodeWithText("Quiz complete").assertIsDisplayed()
+        ui.onNodeWithText("2 correct · 1 wrong").assertIsDisplayed()
+        ui.onNodeWithText("Retake missed (1)").performScrollTo().performClick()
+        ui.onNodeWithText("Match 0/2").assertIsDisplayed()
     }
 
     @Test
