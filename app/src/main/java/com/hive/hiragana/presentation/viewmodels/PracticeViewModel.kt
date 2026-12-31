@@ -13,6 +13,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.hive.hiragana.HiraganaApplication
 import com.hive.hiragana.domain.audio.PronunciationPlayer
 import com.hive.hiragana.domain.audio.VoiceStatus
+import com.hive.hiragana.domain.matching.MatchEvent
+import com.hive.hiragana.domain.matching.MatchSide
 import com.hive.hiragana.domain.model.AppMode
 import com.hive.hiragana.domain.model.AppearanceMode
 import com.hive.hiragana.domain.model.CUSTOM_MNEMONIC_STORY_MAX
@@ -76,6 +78,12 @@ private const val TAG = "HiraganaSession"
 private const val SECTION_CHARACTERS = 0
 private const val SECTION_WORDS = 1
 private const val SECTION_SETS = 2
+
+/** How long a try stays marked on the matching board before the board moves on. */
+private const val MATCH_MARK_MILLIS = 600L
+
+/** The longest a free slot waits for a new tile while the learner keeps matching. */
+private const val MATCH_REFILL_MAX_MILLIS = 1200L
 
 /**
  * Which surface the practice screen is showing. The app has only free
@@ -1609,7 +1617,7 @@ class PracticeViewModel(
         }
     }
 
-    /** Reading-quiz setup: multiple-choice vs typed romaji. */
+    /** Reading-quiz setup: choose, type or match. */
     fun setReadingAnswerStyle(style: ReadingAnswerStyle) {
         _uiState.update { state ->
             val quiz = state.quiz ?: return@update state
@@ -1808,6 +1816,53 @@ class PracticeViewModel(
             readingProgressRepository.record(item.answer, typed, correct)
         }
     }
+
+    // --- Match. The board and its rules live in QuizState; only the waiting is done here.
+
+    private var matchRefillJob: Job? = null
+
+    /** One tap on the matching board. Returns what to tell the learner if it completed a try. */
+    fun matchTap(side: MatchSide, slot: Int): MatchFeedback? {
+        if (endQuizIfTimeUp()) return null
+        val before = _uiState.value.quiz?.takeIf { it.stage == QuizStage.RUNNING } ?: return null
+        val (quiz, event) = before.tapMatch(side, slot) ?: return null
+        _uiState.update { it.copy(quiz = quiz) }
+        when (event) {
+            is MatchEvent.Wrong -> updateMatchAfter(MATCH_MARK_MILLIS, quiz) {
+                it.copy(match = it.match?.copy(board = it.match.board.clearWrong(event)))
+            }
+            is MatchEvent.Matched -> {
+                val match = quiz.match ?: return null
+                // The last pair always keeps its full time, the others share the limit.
+                val limit = match.freeSince?.takeIf { !match.board.isFinished }
+                    ?.let { it + MATCH_REFILL_MAX_MILLIS - elapsedTime() } ?: MATCH_MARK_MILLIS
+                matchRefillJob?.cancel()
+                matchRefillJob = updateMatchAfter(minOf(MATCH_MARK_MILLIS, limit), quiz) { it.continueMatch() }
+            }
+            else -> return null
+        }
+        // An item enters the results once, so it reaches the tally once.
+        for (key in quiz.results.keys - before.results.keys) {
+            val kana = quiz.items.first { it.key == key }.answer
+            val correct = quiz.results[key] == 100
+            storage("Couldn’t save your reading for $kana.") {
+                readingProgressRepository.record(kana, typed = false, correct = correct)
+            }
+        }
+        return quiz.match?.feedback
+    }
+
+    /** Applies [change] after [millis], unless the round [quiz] is in has ended by then. */
+    private fun updateMatchAfter(millis: Long, quiz: QuizState, change: (QuizState) -> QuizState): Job =
+        viewModelScope.launch {
+            delay(millis)
+            _uiState.update { state ->
+                val now = state.quiz
+                val sameRound = now != null && now.stage == QuizStage.RUNNING && now.runId == quiz.runId &&
+                    now.match?.roundIndex == quiz.match?.roundIndex
+                if (sameRound) state.copy(quiz = change(now!!)) else state
+            }
+        }
 
     fun openReadingFlashcardsForCharacter(character: HiraganaCharacter) {
         val state = _uiState.value

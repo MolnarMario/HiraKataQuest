@@ -65,8 +65,9 @@ behind progress.
 ### Read it in print
 
 - **A reading quiz, either way round.** See a printed kana or word and give
-  its reading, or see the reading and pick the kana. Answer by multiple
-  choice or by typing, and optionally get tested on a word's meaning.
+  its reading, or see the reading and pick the kana. Choose from a few
+  options, type the answer, or match pairs on a board, and optionally get
+  tested on a word's meaning.
 - **Flashcards** that flip from the printed form to the reading, the
   meaning and audio, with an optional field to type the reading.
 - **"Looks different in print."** さ, き and り join their strokes in print

@@ -73,7 +73,6 @@ data class MatchBoard private constructor(
     private val finished: List<MatchPair>,
     // Answers from outside the round, in the order to use them.
     private val wrongAnswers: List<String>,
-    private val avoid: Set<String>,
     private val nextId: Int,
 ) {
     val matchedCount: Int get() = finished.size
@@ -243,7 +242,7 @@ data class MatchBoard private constructor(
             // unless its prompt's text is still to be matched with another answer.
             val reusable = finished.filter { old -> open.values.none { it.left == old.left } }.map { it.right }
             val text = (wrongAnswers + reusable).firstOrNull { text ->
-                text !in avoid && text !in onBoard && open.values.none { it.right == text }
+                text !in onBoard && open.values.none { it.right == text }
             } ?: return false
             add(Answer(text, key = null))
             return true
@@ -257,9 +256,8 @@ data class MatchBoard private constructor(
 
         /**
          * A new round over [pairs], in their order. [wrongAnswers] may be the
-         * whole source: the round's own answers are left out. [avoid] lists
-         * texts that must never be the wrong answer because a learner could
-         * argue they fit ("wi" next to "wi · combination").
+         * whole source: the round's own answers are left out. Leave out texts
+         * a learner could argue fit ("wi" next to "wi · combination") yourself.
          *
          * The right column has one slot more than the left and at least
          * [MIN_ANSWERS], or fewer when there are no wrong answers to fill them.
@@ -268,7 +266,6 @@ data class MatchBoard private constructor(
             pairs: List<MatchPair>,
             wrongAnswers: List<String>,
             random: Random,
-            avoid: Set<String> = emptySet(),
         ): MatchBoard {
             val open = pairs.associateBy { it.key }
             require(open.size == pairs.size) { "Every pair needs its own key" }
@@ -281,7 +278,6 @@ data class MatchBoard private constructor(
                 waiting = pairs.map { it.key },
                 finished = emptyList(),
                 wrongAnswers = wrongAnswers.distinct().filter { it !in ownAnswers }.shuffled(random),
-                avoid = avoid,
                 nextId = 0,
             )
             if (pairs.isEmpty()) return empty
