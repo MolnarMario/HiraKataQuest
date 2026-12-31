@@ -53,6 +53,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -138,6 +139,7 @@ import com.hive.hiragana.presentation.viewmodels.recallPrompt
 import com.hive.hiragana.presentation.viewmodels.stepTimeLimit
 import kotlin.random.Random
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 /**
  * Full-screen "Quiz me!" overlay, launched from the library: the learner
@@ -368,13 +370,20 @@ internal fun formatQuizTime(millis: Long): String {
 /** Countdown time left as m:ss, rounded up so it reads 0:00 only once the time is up. */
 internal fun formatTimeLeft(millis: Long): String = formatQuizTime(millis + 999)
 
-/** The running quiz's clock: a stopwatch, a countdown, or nothing. */
+/**
+ * The running quiz's clock: a stopwatch, a countdown, or nothing. [isDrawing]
+ * tells whether a stroke is on its way, which holds back the countdown's tap.
+ */
 @Composable
-private fun QuizTimerChip(quiz: QuizState, modifier: Modifier = Modifier) {
+private fun QuizTimerChip(
+    quiz: QuizState,
+    modifier: Modifier = Modifier,
+    isDrawing: () -> Boolean = { false },
+) {
     when (quiz.timerMode) {
         QuizTimerMode.OFF -> Unit
         QuizTimerMode.STOPWATCH -> StopwatchChip(quiz, modifier)
-        QuizTimerMode.COUNTDOWN -> CountdownChip(quiz, modifier)
+        QuizTimerMode.COUNTDOWN -> CountdownChip(quiz, modifier, isDrawing)
     }
 }
 
@@ -399,10 +408,11 @@ private fun StopwatchChip(quiz: QuizState, modifier: Modifier) {
 /**
  * Only shows the time left. The ViewModel ends the quiz at zero and flags the
  * last ten seconds: those turn the chip red, with one tap and one announcement, saved so that a recreated
- * Activity doesn't repeat them.
+ * Activity doesn't repeat them. The phone never vibrates mid-stroke, so the
+ * tap waits for the pen to lift.
  */
 @Composable
-private fun CountdownChip(quiz: QuizState, modifier: Modifier) {
+private fun CountdownChip(quiz: QuizState, modifier: Modifier, isDrawing: () -> Boolean) {
     val since = quiz.countdownSince
     var left by remember(quiz.runId, since) { mutableLongStateOf(quiz.timeLeftMillis() ?: 0L) }
     LaunchedEffect(quiz.runId, since) {
@@ -418,8 +428,9 @@ private fun CountdownChip(quiz: QuizState, modifier: Modifier) {
     LaunchedEffect(quiz.runId, urgent) {
         if (urgent && !warned) {
             warned = true
-            view.confirmHaptic()
             view.announceForAccessibility("10 seconds left")
+            snapshotFlow { isDrawing() }.first { !it }
+            view.confirmHaptic()
         }
     }
     TimerPill(formatTimeLeft(left), urgent, modifier)
@@ -1594,7 +1605,7 @@ private fun QuizRunning(
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        QuizTimerChip(quiz)
+                        QuizTimerChip(quiz, isDrawing = { canvasState.activeStrokeStart != null })
                     }
                     // The prompt is the item under test, so it shrinks (floor
                     // 12sp) rather than ellipsizing — a long word's romaji must
