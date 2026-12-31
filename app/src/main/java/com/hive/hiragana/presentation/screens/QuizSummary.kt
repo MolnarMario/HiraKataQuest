@@ -168,6 +168,7 @@ internal fun QuizSummary(
                 if (timeLine != null) item {
                     Text(
                         text = timeLine,
+                        textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
