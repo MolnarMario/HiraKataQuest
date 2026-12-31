@@ -108,6 +108,7 @@ fun PracticeScreen(
             byGlyph = uiState.customMnemonics,
             onAdd = viewModel::addCustomMnemonic,
             onDelete = viewModel::deleteCustomMnemonic,
+            onEditing = viewModel::setEditingMnemonic,
         )
     }
 

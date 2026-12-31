@@ -1715,17 +1715,40 @@ class PracticeViewModel(
         return true
     }
 
+    // Why the countdown waits. It goes on only once neither holds any more.
+    private var appHidden = false
+    private var editingMnemonic = false
+
     /** The app left the screen: the countdown waits. The stopwatch runs on. */
     fun pauseQuizCountdown() {
+        appHidden = true
+        holdCountdown()
+    }
+
+    /** The app is back: a countdown paused by [pauseQuizCountdown] goes on. */
+    fun resumeQuizCountdown() {
+        appHidden = false
+        releaseCountdown()
+    }
+
+    /**
+     * The "Add your own" memory hint editor opened or closed. The countdown
+     * waits for it, because the summary would discard what the learner typed.
+     */
+    fun setEditingMnemonic(editing: Boolean) {
+        editingMnemonic = editing
+        if (editing) holdCountdown() else releaseCountdown()
+    }
+
+    private fun holdCountdown() {
         if (endQuizIfTimeUp()) return
         _uiState.update { state ->
             state.copy(quiz = state.quiz?.stopCountdown(paused = true))
         }
     }
 
-    /** The app is back: a countdown paused by [pauseQuizCountdown] goes on. */
-    fun resumeQuizCountdown() {
-        if (_uiState.value.quiz?.countdownPaused != true) return
+    private fun releaseCountdown() {
+        if (appHidden || editingMnemonic || _uiState.value.quiz?.countdownPaused != true) return
         _uiState.update { state -> state.copy(quiz = state.quiz?.startCountdown()) }
         watchCountdown()
     }

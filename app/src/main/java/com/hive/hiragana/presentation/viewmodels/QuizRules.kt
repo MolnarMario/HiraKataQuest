@@ -218,7 +218,7 @@ data class QuizState(
     // The source holds words, so "Also test meaning" applies.
     val wordSource: Boolean = false,
     // The time left as of [countdownSince], or right now while that is null:
-    // paused in the background ([countdownPaused]) or stopped for good.
+    // on hold ([countdownPaused], see setEditingMnemonic) or stopped for good.
     val remainingMillis: Long? = null,
     val countdownSince: Long? = null,
     val countdownPaused: Boolean = false,

@@ -1861,6 +1861,31 @@ class PracticeViewModelTest {
     }
 
     @Test
+    fun `the countdown waits while a memory hint is being written`() = runTest(dispatcher) {
+        val vm = countdownQuiz(items = 1)
+        pass(4_000)
+        vm.setEditingMnemonic(true)
+        pass(600_000)
+        assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+        assertEquals(11_000L, vm.quiz.timeLeftMillis())
+
+        // Leaving the app and coming back doesn't restart it under the editor.
+        vm.pauseQuizCountdown()
+        vm.resumeQuizCountdown()
+        pass(600_000)
+        assertEquals(11_000L, vm.quiz.timeLeftMillis())
+
+        // The editor closing in the background doesn't restart it either.
+        vm.pauseQuizCountdown()
+        vm.setEditingMnemonic(false)
+        pass(600_000)
+        assertEquals(11_000L, vm.quiz.timeLeftMillis())
+        vm.resumeQuizCountdown()
+        pass(11_000)
+        assertTrue(vm.quiz.timedOut)
+    }
+
+    @Test
     fun `an old countdown never ends a newer run`() = runTest(dispatcher) {
         val vm = countdownQuiz(items = 1)
         pass(10_000)
