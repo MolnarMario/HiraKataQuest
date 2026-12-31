@@ -53,6 +53,15 @@ behind progress.
   with smaller copies for repetition. **Undo** takes back only your last
   stroke.
 
+### Quiz against the clock
+
+- **Pick how many, then a timer.** Both quizzes start from the same card: how
+  many items, and no timer, a stopwatch or a countdown. The countdown suggests
+  a time for your quiz, and you can change it from 15 seconds to an hour.
+- **When the time runs out**, the quiz ends and shows what you answered and
+  what you didn't reach. You can retake just those in the reading quiz.
+  Leaving the app pauses the countdown.
+
 ### Read it in print
 
 - **A reading quiz, either way round.** See a printed kana or word and give

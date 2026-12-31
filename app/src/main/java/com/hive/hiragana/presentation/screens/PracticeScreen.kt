@@ -119,6 +119,11 @@ fun PracticeScreen(
         viewModel.resumeUpdate()
     }
 
+    // A quiz countdown waits while the app is off screen. ON_START also arrives
+    // when a recreated Activity composes this again, so no time is lost there.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.pauseQuizCountdown() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.resumeQuizCountdown() }
+
     // One-shot user messages (e.g. the result of "generate a set from my strong
     // kana") surface as a toast, then clear so they don't repeat on recomposition.
     val context = LocalContext.current
@@ -316,7 +321,8 @@ fun PracticeScreen(
                     onSetTestMeaning = viewModel::setReadingTestMeaning,
                     onSetShowHints = viewModel::setShowHints,
                     onSetShowStrokeDemo = viewModel::setShowStrokeDemo,
-                    onSetTimerEnabled = viewModel::setTimerEnabled,
+                    onSetTimerMode = viewModel::setTimerMode,
+                    onSetTimeLimit = viewModel::setTimeLimit,
                     unitCharactersFor = uiState::unitCharacters,
                     mnemonicsEnabled = uiState.mnemonicsEnabled,
                     kanjiHintsEnabled = uiState.kanjiHintsEnabled,
