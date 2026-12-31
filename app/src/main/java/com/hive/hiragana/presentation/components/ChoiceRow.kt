@@ -55,6 +55,10 @@ import androidx.compose.ui.unit.dp
  * shows a checkmark, as SegmentedButtonDefaults.Icon does). [trailing] draws
  * extra content after option i's label, such as an ⓘ, and must fit
  * [trailingWidth].
+ *
+ * [showCheckmark] = false drops the selected option's checkmark and the width
+ * kept for it, for rows whose labels need the room. Color and bold text mark
+ * the selection then. Don't combine it with [icons].
  */
 @Composable
 fun ChoiceRow(
@@ -65,6 +69,7 @@ fun ChoiceRow(
     icons: List<ImageVector?> = emptyList(),
     trailingWidth: Dp = 0.dp,
     trailing: (@Composable (index: Int) -> Unit)? = null,
+    showCheckmark: Boolean = true,
 ) {
     // Measure in bold: the selected segment is bold, and any segment can be
     // the selected one.
@@ -74,13 +79,13 @@ fun ChoiceRow(
             labels = labels,
             style = style,
             availableWidth = maxWidth,
-            reservedPerItem = SegmentReserve + trailingWidth,
+            reservedPerItem = (if (showCheckmark) SegmentReserve else SegmentPadding) + trailingWidth,
             minScale = MinLabelScale,
         )
         if (scale != null) {
-            SegmentedChoices(labels, selectedIndex, onSelect, icons, trailing, scale)
+            SegmentedChoices(labels, selectedIndex, onSelect, icons, trailing, showCheckmark, scale)
         } else {
-            StackedChoices(labels, selectedIndex, onSelect, icons, trailing)
+            StackedChoices(labels, selectedIndex, onSelect, icons, trailing, showCheckmark)
         }
     }
 }
@@ -92,6 +97,7 @@ private fun SegmentedChoices(
     onSelect: (Int) -> Unit,
     icons: List<ImageVector?>,
     trailing: (@Composable (index: Int) -> Unit)?,
+    showCheckmark: Boolean,
     scale: Float,
 ) {
     val base = MaterialTheme.typography.labelLarge
@@ -106,7 +112,7 @@ private fun SegmentedChoices(
                 onClick = { onSelect(index) },
                 shape = SegmentedButtonDefaults.itemShape(index = index, count = labels.size),
                 icon = {
-                    SegmentedButtonDefaults.Icon(
+                    if (showCheckmark) SegmentedButtonDefaults.Icon(
                         active = selected,
                         inactiveContent = icon?.let {
                             {
@@ -144,6 +150,7 @@ private fun StackedChoices(
     onSelect: (Int) -> Unit,
     icons: List<ImageVector?>,
     trailing: (@Composable (index: Int) -> Unit)?,
+    showCheckmark: Boolean,
 ) {
     // Same colors as the segmented row, so the control reads as the same
     // thing turned on its side.
@@ -175,13 +182,15 @@ private fun StackedChoices(
                 ) {
                     val contentColor =
                         if (selected) colors.activeContentColor else colors.inactiveContentColor
-                    Box(modifier = Modifier.size(SegmentedButtonDefaults.IconSize)) {
-                        val icon = if (selected) Icons.Filled.Check else icons.getOrNull(index)
-                        if (icon != null) {
-                            Icon(imageVector = icon, contentDescription = null, tint = contentColor)
+                    if (showCheckmark) {
+                        Box(modifier = Modifier.size(SegmentedButtonDefaults.IconSize)) {
+                            val icon = if (selected) Icons.Filled.Check else icons.getOrNull(index)
+                            if (icon != null) {
+                                Icon(imageVector = icon, contentDescription = null, tint = contentColor)
+                            }
                         }
+                        Spacer(Modifier.width(8.dp))
                     }
-                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelLarge,
@@ -196,12 +205,14 @@ private fun StackedChoices(
     }
 }
 
+/** A segment's own padding, 12dp each side ([androidx.compose.material3.ButtonDefaults.TextButtonContentPadding]). */
+private val SegmentPadding = 12.dp + 12.dp
+
 /**
- * Width a segment spends on things other than its label: 12dp padding each
- * side ([androidx.compose.material3.ButtonDefaults.TextButtonContentPadding])
- * plus the 18dp check icon and the 8dp gap M3 always reserves before it.
+ * Width a segment spends on things other than its label: its padding plus the
+ * 18dp check icon and the 8dp gap M3 reserves before the label.
  */
-private val SegmentReserve = 12.dp + 18.dp + 8.dp + 12.dp
+private val SegmentReserve = SegmentPadding + 18.dp + 8.dp
 
 /**
  * How far the labels may shrink before the choices stack instead. Below 0.75

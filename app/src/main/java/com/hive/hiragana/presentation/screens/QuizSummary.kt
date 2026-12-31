@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -52,21 +53,39 @@ import com.hive.hiragana.presentation.components.CustomMnemonicStore
 import com.hive.hiragana.presentation.components.MnemonicBadge
 import com.hive.hiragana.presentation.components.PrintFontFamily
 import com.hive.hiragana.presentation.components.PronunciationButton
+import com.hive.hiragana.presentation.components.confirmHaptic
 import com.hive.hiragana.presentation.components.fontScaleFraction
 import com.hive.hiragana.presentation.components.qualityBand
 import com.hive.hiragana.presentation.theme.LocalKanaColors
 import com.hive.hiragana.presentation.theme.correctColor
 import com.hive.hiragana.presentation.viewmodels.QuizKind
 import com.hive.hiragana.presentation.viewmodels.QuizState
+import com.hive.hiragana.presentation.viewmodels.QuizTimerMode
 import com.hive.hiragana.presentation.viewmodels.WordQuizItem
 import kotlin.math.roundToInt
 
-/** The reading summary's result line, e.g. "1 correct · 3 wrong · 1 skipped". */
-internal fun readingResultLine(correct: Int, wrong: Int, skipped: Int): String =
-    "$correct correct · $wrong wrong" + if (skipped > 0) " · $skipped skipped" else ""
+/** How the clock did, or null when there was none. */
+internal fun quizTimeLine(quiz: QuizState): String? = when (quiz.timerMode) {
+    QuizTimerMode.OFF -> null
+    QuizTimerMode.STOPWATCH -> quiz.elapsedMillis?.let { "Total time ${formatQuizTime(it)}" }
+    QuizTimerMode.COUNTDOWN ->
+        if (quiz.timedOut) "Time limit ${formatQuizTime(quiz.timeLimitSeconds * 1000L)}"
+        else quiz.timeLeftMillis()?.let { "Finished with ${formatTimeLeft(it)} left" }
+}
 
-/** The reading summary's retake button: it re-asks skipped items too, so it says so. */
-internal fun retakeLabel(missed: Int, skipped: Int): String = when {
+/** The reading summary's result line, e.g. "1 correct · 3 wrong · 1 skipped · 2 not reached". */
+internal fun readingResultLine(correct: Int, wrong: Int, skipped: Int, notReached: Int = 0): String =
+    "$correct correct · $wrong wrong" +
+        (if (skipped > 0) " · $skipped skipped" else "") +
+        (if (notReached > 0) " · $notReached not reached" else "")
+
+/**
+ * The reading summary's retake button: it re-asks skipped items too, so it says
+ * so. Items a countdown cut off join them as "unanswered".
+ */
+internal fun retakeLabel(missed: Int, skipped: Int, notReached: Int = 0): String = when {
+    notReached > 0 && missed == 0 -> "Retake unanswered (${skipped + notReached})"
+    notReached > 0 -> "Retake missed and unanswered (${missed + skipped + notReached})"
     skipped == 0 -> "Retake missed ($missed)"
     missed == 0 -> "Retake skipped ($skipped)"
     else -> "Retake missed and skipped (${missed + skipped})"
@@ -87,6 +106,17 @@ internal fun QuizSummary(
     onChooseMnemonic: (String, String?) -> Unit = { _, _ -> },
     customMnemonics: CustomMnemonicStore = CustomMnemonicStore(),
 ) {
+    // One tap and one announcement when the countdown ends the quiz. Saveable,
+    // so a recreated Activity doesn't repeat them.
+    val view = LocalView.current
+    var timeUpSaid by rememberSaveable(quiz.runId) { mutableStateOf(false) }
+    LaunchedEffect(quiz.runId) {
+        if (quiz.timedOut && !timeUpSaid) {
+            timeUpSaid = true
+            view.confirmHaptic()
+            view.announceForAccessibility("Time's up")
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -100,23 +130,32 @@ internal fun QuizSummary(
             val reading = quiz.kind == QuizKind.READING
             val answered = quiz.submittedKeys.size
             val scored = quiz.results.values
+            val timeLine = quizTimeLine(quiz)
+            val notReachedCount = quiz.items.count { quiz.notReached(it.key) }
             LazyColumn(
                 modifier = Modifier.padding(horizontal = 24.dp),
                 contentPadding = PaddingValues(vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item { Text("Quiz complete", style = MaterialTheme.typography.headlineSmall) }
+                item {
+                    Text(
+                        text = if (quiz.timedOut) "Time's up" else "Quiz complete",
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                }
                 if (quiz.pending.isNotEmpty()) item { Text("Checking handwriting…") }
                 item {
                     Text(
                         text = when {
+                            answered == 0 && quiz.timedOut -> "No items answered in time"
                             answered == 0 -> "You skipped every item"
                             // Reading is pass/fail: a result of 100 means correct.
                             reading -> readingResultLine(
                                 correct = scored.count { it >= 100 },
                                 wrong = scored.count { it < 100 },
-                                skipped = quiz.items.size - scored.size,
+                                skipped = quiz.items.size - scored.size - notReachedCount,
+                                notReached = notReachedCount,
                             )
                             scored.isNotEmpty() ->
                                 "Wrote $answered of ${quiz.items.size} · average ${scored.average().roundToInt()}"
@@ -126,9 +165,10 @@ internal fun QuizSummary(
                         textAlign = TextAlign.Center,
                     )
                 }
-                if (quiz.timerEnabled && quiz.elapsedMillis != null) item {
+                if (timeLine != null) item {
                     Text(
-                        text = "Total time ${formatQuizTime(quiz.elapsedMillis)}",
+                        text = timeLine,
+                        textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -137,15 +177,19 @@ internal fun QuizSummary(
                     // Group the results by outcome so wrong/skipped/correct
                     // aren't scattered through the list. One tap flips the group
                     // order between Wrong→Skipped→Correct and Correct→Skipped→
-                    // Wrong (alphabetical by outcome, Skipped always the middle).
+                    // Wrong. Skipped, and Not reached after a timeout, always
+                    // sit in the middle.
                     // Session-local, like the Library's list sort.
                     val correct = quiz.items.filter { quiz.results[it.key] == 100 }
                     val wrong = quiz.items.filter { quiz.results[it.key] == 0 }
-                    val skipped = quiz.items.filter { it.key !in quiz.results }
+                    val (notReached, skipped) = quiz.items
+                        .filter { it.key !in quiz.results }
+                        .partition { quiz.notReached(it.key) }
+                    val unanswered = listOf("Skipped" to skipped, "Not reached" to notReached)
                     val groups = if (wrongFirst) {
-                        listOf("Wrong" to wrong, "Skipped" to skipped, "Correct" to correct)
+                        listOf("Wrong" to wrong) + unanswered + ("Correct" to correct)
                     } else {
-                        listOf("Correct" to correct, "Skipped" to skipped, "Wrong" to wrong)
+                        listOf("Correct" to correct) + unanswered + ("Wrong" to wrong)
                     }
                     // A "needs work first" sort is meaningless with nothing to
                     // review, so a mistake-free set swaps the toggle for a hype
@@ -157,8 +201,8 @@ internal fun QuizSummary(
                                 StreakEncouragement.perfectSetMessage(correct.size)
                             }
                             Text(
-                                // A skipped item means the set wasn't perfect.
-                                text = if (skipped.isEmpty()) {
+                                // An unanswered item means the set wasn't perfect.
+                                text = if (skipped.isEmpty() && notReached.isEmpty()) {
                                     perfectMessage
                                 } else {
                                     "All answered items correct"
@@ -247,11 +291,13 @@ internal fun QuizSummary(
                             )
                             // Writing shows the numeric quality score in the
                             // score card's band color. "Not scored" is an item
-                            // done with scoring off; "Skipped" one left blank.
+                            // done with scoring off; "Skipped" one left blank;
+                            // "Not reached" one the countdown cut off.
                             val wasAnswered = item.key in quiz.submittedKeys
                             Text(
                                 text = when {
                                     item.key in quiz.incomplete -> "Incomplete"
+                                    quiz.notReached(item.key) -> "Not reached"
                                     score == null -> if (wasAnswered) "Not scored" else "Skipped"
                                     else -> score.toString()
                                 },
@@ -267,18 +313,18 @@ internal fun QuizSummary(
                         }
                     }
                 }
-                // Drill just what wasn't answered correctly (wrong + skipped).
+                // Drill just what wasn't answered correctly (wrong + unanswered).
                 // Hidden on a perfect round and for writing quizzes.
                 if (reading) {
-                    val skippedCount = quiz.items.count { it.key !in quiz.results }
-                    val missedCount = quiz.items.count { quiz.results[it.key] != 100 } - skippedCount
-                    if (missedCount + skippedCount > 0) item {
+                    val unansweredCount = quiz.items.count { it.key !in quiz.results }
+                    val missedCount = quiz.items.count { quiz.results[it.key] != 100 } - unansweredCount
+                    if (missedCount + unansweredCount > 0) item {
                         Button(
                             onClick = onRetryWrong,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = retakeLabel(missedCount, skippedCount),
+                                text = retakeLabel(missedCount, unansweredCount - notReachedCount, notReachedCount),
                                 textAlign = TextAlign.Center,
                             )
                         }

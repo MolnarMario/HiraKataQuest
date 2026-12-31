@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -33,10 +35,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -52,11 +53,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -95,15 +99,18 @@ import com.hive.hiragana.presentation.components.MnemonicBadge
 import com.hive.hiragana.presentation.components.MnemonicHintButton
 import com.hive.hiragana.presentation.components.MultipleChoiceNextButton
 import com.hive.hiragana.presentation.components.MultipleChoiceOptionsGrid
+import com.hive.hiragana.presentation.components.NumberPill
 import com.hive.hiragana.presentation.components.PrintDivergenceBadge
 import com.hive.hiragana.presentation.components.PrintFontFamily
 import com.hive.hiragana.presentation.components.PronunciationButton
 import com.hive.hiragana.presentation.components.ReadingReveal
 import com.hive.hiragana.presentation.components.ScoreFeedbackCard
 import com.hive.hiragana.presentation.components.SettingsSwitchRow
+import com.hive.hiragana.presentation.components.ShortcutRow
 import com.hive.hiragana.presentation.components.SpecialKanaBadge
 import com.hive.hiragana.presentation.components.SpentOptionRows
 import com.hive.hiragana.presentation.components.StudyProgressBar
+import com.hive.hiragana.presentation.components.TitledPill
 import com.hive.hiragana.presentation.components.TracingCanvas
 import com.hive.hiragana.presentation.components.WordAverageCard
 import com.hive.hiragana.presentation.components.WordCoachingList
@@ -119,15 +126,20 @@ import com.hive.hiragana.presentation.components.rememberWordChipStripHeight
 import com.hive.hiragana.presentation.components.toNonScalingSp
 import com.hive.hiragana.presentation.theme.LocalKanaColors
 import com.hive.hiragana.presentation.theme.correctColor
+import com.hive.hiragana.presentation.viewmodels.MAX_TIME_LIMIT
+import com.hive.hiragana.presentation.viewmodels.MIN_TIME_LIMIT
 import com.hive.hiragana.presentation.viewmodels.QuizKind
 import com.hive.hiragana.presentation.viewmodels.QuizStage
 import com.hive.hiragana.presentation.viewmodels.QuizState
+import com.hive.hiragana.presentation.viewmodels.QuizTimerMode
 import com.hive.hiragana.presentation.viewmodels.ReadingAnswerStyle
 import com.hive.hiragana.presentation.viewmodels.ReadingDirection
 import com.hive.hiragana.presentation.viewmodels.WordQuizItem
 import com.hive.hiragana.presentation.viewmodels.recallPrompt
+import com.hive.hiragana.presentation.viewmodels.stepTimeLimit
 import kotlin.random.Random
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 /**
  * Full-screen "Quiz me!" overlay, launched from the library: the learner
@@ -194,7 +206,8 @@ fun QuizScreen(
     readingPool: List<String> = emptyList(),
     onSetShowHints: (Boolean) -> Unit = {},
     onSetShowStrokeDemo: (Boolean) -> Unit = {},
-    onSetTimerEnabled: (Boolean) -> Unit = {},
+    onSetTimerMode: (QuizTimerMode) -> Unit = {},
+    onSetTimeLimit: (Int) -> Unit = {},
     onSetTestMeaning: (Boolean) -> Unit = {},
     // Deck characters for a kana string's reading units — the reading quiz's
     // reveal card uses it for the "print differs" badge (handwritten strokes).
@@ -234,7 +247,8 @@ fun QuizScreen(
                 onSetTestMeaning = onSetTestMeaning,
                 onSetShowHints = onSetShowHints,
                 onSetShowStrokeDemo = onSetShowStrokeDemo,
-                onSetTimerEnabled = onSetTimerEnabled,
+                onSetTimerMode = onSetTimerMode,
+                onSetTimeLimit = onSetTimeLimit,
                 mnemonicsEnabled = mnemonicsEnabled,
             )
             QuizStage.RUNNING -> if (quiz.kind == QuizKind.READING) {
@@ -327,24 +341,58 @@ private val SCORING_CHOICES = listOf(
     ScoringMode.OFF to "Off",
 )
 
+/** Timer choices shown on the setup card. */
+private val TIMER_CHOICES = listOf(
+    QuizTimerMode.OFF to "Off",
+    QuizTimerMode.STOPWATCH to "Stopwatch",
+    QuizTimerMode.COUNTDOWN to "Countdown",
+)
+
+private class TimeShortcut(val seconds: Int, val label: String, val spoken: String)
+
+private val TIME_SHORTCUTS = listOf(
+    TimeShortcut(30, "30s", "30 seconds"),
+    TimeShortcut(60, "1m", "1 minute"),
+    TimeShortcut(120, "2m", "2 minutes"),
+    TimeShortcut(300, "5m", "5 minutes"),
+)
+
 /** Preset count choices; the deck size itself is always last ("All n"). */
 private fun quizCountOptions(deckSize: Int): List<Int> =
     (listOf(5, 10, 20).filter { it < deckSize } + deckSize).distinct()
 
-/** Formats a stopwatch duration as m:ss (minutes not zero-padded). */
+/** Formats a duration as m:ss (minutes not zero-padded). */
 internal fun formatQuizTime(millis: Long): String {
     val totalSec = (millis / 1000).coerceAtLeast(0)
     return "%d:%02d".format(totalSec / 60, totalSec % 60)
 }
 
+/** Countdown time left as m:ss, rounded up so it reads 0:00 only once the time is up. */
+internal fun formatTimeLeft(millis: Long): String = formatQuizTime(millis + 999)
+
 /**
- * A running-quiz stopwatch pill. Renders nothing unless the timer was enabled at
- * setup. While the quiz is RUNNING ([QuizState.elapsedMillis] still null) it
- * ticks once a second using the same monotonic time source as the frozen total.
+ * The running quiz's clock: a stopwatch, a countdown, or nothing. [isDrawing]
+ * tells whether a stroke is on its way, which holds back the countdown's tap.
  */
 @Composable
-private fun QuizTimerChip(quiz: QuizState, modifier: Modifier = Modifier) {
-    if (!quiz.timerEnabled) return
+private fun QuizTimerChip(
+    quiz: QuizState,
+    modifier: Modifier = Modifier,
+    isDrawing: () -> Boolean = { false },
+) {
+    when (quiz.timerMode) {
+        QuizTimerMode.OFF -> Unit
+        QuizTimerMode.STOPWATCH -> StopwatchChip(quiz, modifier)
+        QuizTimerMode.COUNTDOWN -> CountdownChip(quiz, modifier, isDrawing)
+    }
+}
+
+/**
+ * While the quiz is RUNNING ([QuizState.elapsedMillis] still null) it ticks
+ * once a second using the same monotonic time source as the frozen total.
+ */
+@Composable
+private fun StopwatchChip(quiz: QuizState, modifier: Modifier) {
     val start = quiz.startedAtMillis ?: return
     val running = quiz.elapsedMillis == null
     var now by remember { mutableLongStateOf(quiz.elapsedTime()) }
@@ -354,17 +402,54 @@ private fun QuizTimerChip(quiz: QuizState, modifier: Modifier = Modifier) {
             delay(1000)
         }
     }
-    val elapsed = quiz.elapsedMillis ?: (now - start)
+    TimerPill(formatQuizTime(quiz.elapsedMillis ?: (now - start)), urgent = false, modifier)
+}
+
+/**
+ * Only shows the time left. The ViewModel ends the quiz at zero and flags the
+ * last ten seconds: those turn the chip red, with one tap and one announcement, saved so that a recreated
+ * Activity doesn't repeat them. The phone never vibrates mid-stroke, so the
+ * tap waits for the pen to lift.
+ */
+@Composable
+private fun CountdownChip(quiz: QuizState, modifier: Modifier, isDrawing: () -> Boolean) {
+    val since = quiz.countdownSince
+    var left by remember(quiz.runId, since) { mutableLongStateOf(quiz.timeLeftMillis() ?: 0L) }
+    LaunchedEffect(quiz.runId, since) {
+        while (since != null && left > 0) {
+            // Wake exactly when the rounded-up second changes.
+            delay((left - 1) % 1000 + 1)
+            left = quiz.timeLeftMillis() ?: 0L
+        }
+    }
+    val urgent = quiz.lastSeconds
+    val view = LocalView.current
+    var warned by rememberSaveable(quiz.runId) { mutableStateOf(false) }
+    LaunchedEffect(quiz.runId, urgent) {
+        if (urgent && !warned) {
+            warned = true
+            view.announceForAccessibility("10 seconds left")
+            snapshotFlow { isDrawing() }.first { !it }
+            view.confirmHaptic()
+        }
+    }
+    TimerPill(formatTimeLeft(left), urgent, modifier)
+}
+
+@Composable
+private fun TimerPill(time: String, urgent: Boolean, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.secondaryContainer,
+        color = if (urgent) colors.primary else colors.secondaryContainer,
     ) {
         Text(
-            text = "⏱ ${formatQuizTime(elapsed)}",
+            text = "⏱ $time",
             style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            color = if (urgent) colors.onPrimary else colors.onSecondaryContainer,
             maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
@@ -396,7 +481,8 @@ private fun QuizSetup(
     onSetTestMeaning: (Boolean) -> Unit,
     onSetShowHints: (Boolean) -> Unit,
     onSetShowStrokeDemo: (Boolean) -> Unit = {},
-    onSetTimerEnabled: (Boolean) -> Unit = {},
+    onSetTimerMode: (QuizTimerMode) -> Unit = {},
+    onSetTimeLimit: (Int) -> Unit = {},
     mnemonicsEnabled: Boolean = true,
 ) {
     val selectedSet = practiceSets.firstOrNull { it.id == quiz.selectedSetId }
@@ -479,30 +565,16 @@ private fun QuizSetup(
                         )
                     }
 
-                    Text(
-                        text = "How many?",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    val countOptions = quizCountOptions(deckSize)
-                    ChoiceRow(
-                        labels = countOptions.map { if (it == deckSize) "All" else "$it" },
-                        selectedIndex = countOptions.indexOf(quiz.requestedCount),
-                        onSelect = { onSetCount(countOptions[it]) },
-                    )
-                    QuizCountEditor(
+                    QuizCountSection(
                         count = quiz.requestedCount,
                         deckSize = deckSize,
                         onSetCount = onSetCount,
                     )
-                    // Optional stopwatch — shared by both quiz kinds. Counts up
-                    // for the whole run and shows the total on the summary; no
-                    // per-question pressure.
-                    SettingsSwitchRow(
-                        title = "Timer",
-                        hint = "Show a stopwatch while you go and your total " +
-                            "time on the summary.",
-                        checked = quiz.timerEnabled,
-                        onCheckedChange = onSetTimerEnabled,
+                    HorizontalDivider()
+                    QuizTimerSection(
+                        quiz = quiz,
+                        onSetTimerMode = onSetTimerMode,
+                        onSetTimeLimit = onSetTimeLimit,
                     )
                     if (reading) {
                         // Direction first: it decides what the item even asks,
@@ -867,13 +939,16 @@ private fun ReadingQuizRunning(
             IconButton(onClick = onBack, enabled = quiz.index > 0) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous")
             }
-            Text(
+            // Shrinks at large fonts, so the clock beside it is never cut off.
+            AutoShrinkText(
                 text = "${if (reverse) "Recall" else "Read"} " +
                     "${quiz.index + 1}/${quiz.items.size}",
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 4.dp),
+                minFontSize = 10.dp.toNonScalingSp(),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 4.dp, end = 8.dp),
             )
-            Spacer(modifier = Modifier.weight(1f))
             QuizTimerChip(quiz)
         }
         StudyProgressBar(number = quiz.index + 1, total = quiz.items.size)
@@ -1331,63 +1406,126 @@ private fun QuizSourcePicker(
 }
 
 /**
- * The count row under the presets: a numeric text box flanked by −/+ steppers. The box is
- * pre-populated from whatever the presets (or steppers) set; typing a
- * number works the other way and clamps to 1..[deckSize]. The box shows the
- * clamped value immediately (clamped on input, not just echoed from the VM) so
- * it can't desync when the clamp lands on the value the count already had
- * (e.g. typing "99" while the count is already the deck max).
+ * "How many?": the count pill and its shortcuts. The number is also an editable
+ * field, clamped to 1..[deckSize] on input, so what it shows is always what the
+ * quiz will use, even when the clamp lands on the count it already had.
  */
 @Composable
-private fun QuizCountEditor(
+private fun QuizCountSection(
     count: Int,
     deckSize: Int,
     onSetCount: (Int) -> Unit,
 ) {
     var countText by remember { mutableStateOf(count.toString()) }
-    // Presets and steppers change the count from outside the text box —
-    // mirror them in, and snap typed-but-clamped values (e.g. "99" -> 46).
+    // The shortcuts and −/+ change the count from outside the field.
     LaunchedEffect(count) {
         if (countText.toIntOrNull() != count) countText = count.toString()
     }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        FilledTonalIconButton(
-            onClick = { onSetCount(count - 1) },
-            enabled = count > 1,
-        ) {
-            Text(text = "−", style = MaterialTheme.typography.titleMedium)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        TitledPill("How many?") {
+            NumberPill(
+                decreaseLabel = "Fewer items",
+                increaseLabel = "More items",
+                canDecrease = count > 1,
+                canIncrease = count < deckSize,
+                onDecrease = { onSetCount(count - 1) },
+                onIncrease = { onSetCount(count + 1) },
+            ) {
+                BasicTextField(
+                    value = countText,
+                    onValueChange = { new ->
+                        if (new.length <= 3 && new.all { it.isDigit() }) {
+                            val n = new.toIntOrNull()
+                            if (n == null) {
+                                countText = new // allow a transient empty field
+                            } else {
+                                val clamped = n.coerceIn(1, deckSize.coerceAtLeast(1))
+                                countText = clamped.toString()
+                                onSetCount(clamped)
+                            }
+                        }
+                    },
+                    // Grows with the font scale so 3 digits stay visible.
+                    modifier = Modifier
+                        .width(48.dp * fontScaleFraction())
+                        .onFocusChanged { if (!it.isFocused) countText = count.toString() },
+                    textStyle = MaterialTheme.typography.titleMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    decorationBox = { field ->
+                        // The whole 48dp height takes the tap.
+                        Box(
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { field() }
+                    },
+                )
+            }
         }
-        OutlinedTextField(
-            value = countText,
-            onValueChange = { new ->
-                if (new.length <= 3 && new.all { it.isDigit() }) {
-                    val n = new.toIntOrNull()
-                    if (n == null) {
-                        countText = new // allow a transient empty field
-                    } else {
-                        // Clamp on input so the displayed value always
-                        // equals what the quiz will use, even when the
-                        // clamp lands on the current count (no VM change).
-                        val clamped = n.coerceIn(1, deckSize.coerceAtLeast(1))
-                        countText = clamped.toString()
-                        onSetCount(clamped)
+        val options = quizCountOptions(deckSize)
+        ShortcutRow(
+            labels = options.map { if (it == deckSize) "All" else "$it" },
+            selectedIndex = options.indexOf(count),
+            onSelect = { onSetCount(options[it]) },
+        )
+    }
+}
+
+/** "Timer": off, stopwatch or countdown, with the time limit under a countdown. */
+@Composable
+private fun QuizTimerSection(
+    quiz: QuizState,
+    onSetTimerMode: (QuizTimerMode) -> Unit,
+    onSetTimeLimit: (Int) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(text = "Timer", style = MaterialTheme.typography.titleSmall)
+        ChoiceRow(
+            labels = TIMER_CHOICES.map { it.second },
+            selectedIndex = TIMER_CHOICES.indexOfFirst { it.first == quiz.timerMode },
+            onSelect = { onSetTimerMode(TIMER_CHOICES[it].first) },
+            showCheckmark = false,
+        )
+        Text(
+            text = when (quiz.timerMode) {
+                QuizTimerMode.OFF -> "No clock during the quiz."
+                QuizTimerMode.STOPWATCH -> "Counts up and shows your total time at the end."
+                QuizTimerMode.COUNTDOWN -> "The quiz ends when the time runs out."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (quiz.timerMode == QuizTimerMode.COUNTDOWN) {
+            val limit = quiz.timeLimitSeconds
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                TitledPill("Time limit") {
+                    NumberPill(
+                        decreaseLabel = "Less time",
+                        increaseLabel = "More time",
+                        canDecrease = limit > MIN_TIME_LIMIT,
+                        canIncrease = limit < MAX_TIME_LIMIT,
+                        onDecrease = { onSetTimeLimit(stepTimeLimit(limit, up = false)) },
+                        onIncrease = { onSetTimeLimit(stepTimeLimit(limit, up = true)) },
+                    ) {
+                        Text(
+                            text = formatQuizTime(limit * 1000L),
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
-            },
-            // Grows with the font scale so 2-3 digits stay visible.
-            modifier = Modifier.width(72.dp * fontScaleFraction()),
-            textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            singleLine = true,
-        )
-        FilledTonalIconButton(
-            onClick = { onSetCount(count + 1) },
-            enabled = count < deckSize,
-        ) {
-            Text(text = "+", style = MaterialTheme.typography.titleMedium)
+                ShortcutRow(
+                    labels = TIME_SHORTCUTS.map { it.label },
+                    selectedIndex = TIME_SHORTCUTS.indexOfFirst { it.seconds == limit },
+                    onSelect = { onSetTimeLimit(TIME_SHORTCUTS[it].seconds) },
+                    descriptions = TIME_SHORTCUTS.map { it.spoken },
+                )
+            }
         }
     }
 }
@@ -1458,13 +1596,16 @@ private fun QuizRunning(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
+                        // Shrinks at large fonts, so the clock is never cut off.
+                        AutoShrinkText(
                             text = "Quiz ${quiz.index + 1}/${quiz.items.size}",
                             style = MaterialTheme.typography.labelLarge,
+                            minFontSize = 10.dp.toNonScalingSp(),
                             color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        QuizTimerChip(quiz)
+                        QuizTimerChip(quiz, isDrawing = { canvasState.activeStrokeStart != null })
                     }
                     // The prompt is the item under test, so it shrinks (floor
                     // 12sp) rather than ellipsizing — a long word's romaji must

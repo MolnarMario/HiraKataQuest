@@ -40,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -85,7 +86,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Everything the mnemonic dialog's picker needs beyond the built-in table:
- * the learner's own entries per glyph, and the sinks to add/delete one.
+ * the learner's own entries per glyph, the sinks to add/delete one, and a
+ * report of the "Add your own" editor opening (true) and closing (false).
  * Bundled so surfaces thread one param instead of three.
  */
 @Immutable
@@ -93,6 +95,7 @@ data class CustomMnemonicStore(
     val byGlyph: Map<String, List<KanaMnemonic>> = emptyMap(),
     val onAdd: (glyph: String, title: String, description: String) -> Unit = { _, _, _ -> },
     val onDelete: (glyph: String, title: String) -> Unit = { _, _ -> },
+    val onEditing: (Boolean) -> Unit = {},
 )
 
 /** Built-in candidates for [glyph] plus the learner's own, customs first. */
@@ -352,6 +355,10 @@ private fun MnemonicDialog(
 
                 Column(modifier = Modifier.padding(24.dp)) {
                     if (editingChar != null) {
+                        DisposableEffect(Unit) {
+                            customs.onEditing(true)
+                            onDispose { customs.onEditing(false) }
+                        }
                         AddYourOwnEditor(
                             character = editingChar,
                             showGlyph = showGlyph,

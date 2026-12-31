@@ -57,9 +57,11 @@ import com.hive.hiragana.drawing.stroke.DrawingSession
 import java.time.Clock
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -1582,6 +1584,7 @@ class PracticeViewModel(
                     showGrid = state.isGridEnabled,
                     selectedSetId = source,
                     kind = kind,
+                    wordSource = state.practiceSet(source)?.type == PracticeSetType.WORDS,
                 ),
             )
         }
@@ -1599,6 +1602,7 @@ class PracticeViewModel(
             state.copy(
                 quiz = quiz.copy(
                     selectedSetId = setId,
+                    wordSource = state.practiceSet(setId)?.type == PracticeSetType.WORDS,
                     requestedCount = quiz.requestedCount.coerceIn(1, poolSize.coerceAtLeast(1)),
                 ),
             )
@@ -1645,13 +1649,119 @@ class PracticeViewModel(
         }
     }
 
-    /** Quiz setup (reading + writing): show a running stopwatch during the quiz. */
-    fun setTimerEnabled(enabled: Boolean) {
+    /** Quiz setup (reading + writing): no clock, a stopwatch or a countdown. */
+    fun setTimerMode(mode: QuizTimerMode) {
         _uiState.update { state ->
             val quiz = state.quiz ?: return@update state
-            state.copy(quiz = quiz.copy(timerEnabled = enabled))
+            state.copy(quiz = quiz.copy(timerMode = mode))
         }
     }
+
+    /** Quiz setup: the learner's own countdown length. It stays for retakes too. */
+    fun setTimeLimit(seconds: Int) {
+        _uiState.update { state ->
+            val quiz = state.quiz ?: return@update state
+            state.copy(
+                quiz = quiz.copy(
+                    userTimeLimitSeconds = seconds.coerceIn(MIN_TIME_LIMIT, MAX_TIME_LIMIT),
+                ),
+            )
+        }
+    }
+
+    // --- Countdown. It ends here, not in the composable: a job watches the
+    // clock, and every quiz action checks it too, so a late tap adds nothing.
+
+    /** Numbers the quiz runs, also across closed quizzes (see [QuizState.begin]). */
+    private var quizRunSeq = 0L
+    private var countdownJob: Job? = null
+
+    /** Flags the last seconds of the running countdown and ends that run at zero, no other. */
+    private fun watchCountdown() {
+        countdownJob?.cancel()
+        val runId = _uiState.value.quiz?.takeIf { it.countdownSince != null }?.runId ?: return
+        countdownJob = viewModelScope.launch {
+            while (true) {
+                val quiz = _uiState.value.quiz ?: return@launch
+                if (quiz.runId != runId || quiz.countdownSince == null) return@launch
+                if (endQuizIfTimeUp()) return@launch
+                val left = quiz.timeLeftMillis() ?: return@launch
+                if (left <= LAST_SECONDS_MILLIS) {
+                    if (!quiz.lastSeconds) {
+                        _uiState.update { it.copy(quiz = it.quiz?.copy(lastSeconds = true)) }
+                    }
+                    delay(left)
+                } else {
+                    delay(left - LAST_SECONDS_MILLIS)
+                }
+            }
+        }
+    }
+
+    /**
+     * Opens the summary if the countdown has reached zero. Answered items keep
+     * their results and pending scores still arrive. True when the time is up.
+     */
+    private fun endQuizIfTimeUp(): Boolean {
+        if (_uiState.value.quiz?.isTimeUp() != true) return false
+        _uiState.update { state ->
+            val quiz = state.quiz ?: return@update state
+            state.showingQuiz(
+                quiz.stopCountdown().copy(
+                    stage = QuizStage.SUMMARY, timedOut = true, revealed = false, submitted = false,
+                ),
+            )
+        }
+        return true
+    }
+
+    // Why the countdown waits. It goes on only once neither holds any more.
+    private var appHidden = false
+    private var editingMnemonic = false
+
+    /** The app left the screen: the countdown waits. The stopwatch runs on. */
+    fun pauseQuizCountdown() {
+        appHidden = true
+        holdCountdown()
+    }
+
+    /** The app is back: a countdown paused by [pauseQuizCountdown] goes on. */
+    fun resumeQuizCountdown() {
+        appHidden = false
+        releaseCountdown()
+    }
+
+    /**
+     * The "Add your own" memory hint editor opened or closed. The countdown
+     * waits for it, because the summary would discard what the learner typed.
+     */
+    fun setEditingMnemonic(editing: Boolean) {
+        editingMnemonic = editing
+        if (editing) holdCountdown() else releaseCountdown()
+    }
+
+    private fun holdCountdown() {
+        if (endQuizIfTimeUp()) return
+        _uiState.update { state ->
+            state.copy(quiz = state.quiz?.stopCountdown(paused = true))
+        }
+    }
+
+    private fun releaseCountdown() {
+        if (appHidden || editingMnemonic || _uiState.value.quiz?.countdownPaused != true) return
+        _uiState.update { state -> state.copy(quiz = state.quiz?.startCountdown()) }
+        watchCountdown()
+    }
+
+    /** Moves the quiz to another item or stage: blank canvas, no old feedback. */
+    private fun PracticeUiState.showingQuiz(quiz: QuizState) = copy(
+        quiz = quiz,
+        lastScore = null,
+        lastScoredCharacter = null,
+        lastWordScores = null,
+        lastWordAverage = null,
+        canvasClearKey = canvasClearKey + 1,
+    )
 
     /**
      * Records a READING answer for the current item: correct → 100, wrong → 0
@@ -1660,6 +1770,7 @@ class PracticeViewModel(
      * persistent reading stats arrive with the reading_progress table.
      */
     fun readingResult(correct: Boolean) {
+        if (endQuizIfTimeUp()) return
         val quiz = _uiState.value.quiz ?: return
         // Re-entry guard, mirroring quizSubmit: without it two near-simultaneous
         // taps (two fingers on adjacent MC options) both persist, double-counting
@@ -1687,7 +1798,7 @@ class PracticeViewModel(
                     submittedKeys = q.submittedKeys + item.key,
                     streak = newStreak,
                     streakMessage = message,
-                ),
+                ).stopCountdownIfDone(),
             )
         }
         // Persist the pass/fail into the reading tally (keyed by the glyph/word,
@@ -1866,6 +1977,7 @@ class PracticeViewModel(
             if (pool.isEmpty() || quiz.pending.isNotEmpty()) return@update state
             state.copy(
                 quiz = quiz.begin(
+                    ++quizRunSeq,
                     pool.take(quiz.requestedCount.coerceIn(1, pool.size)),
                     if (quiz.kind == QuizKind.READING) state.answerPools(
                         pool.map { it.answer },
@@ -1876,12 +1988,13 @@ class PracticeViewModel(
                 canvasClearKey = state.canvasClearKey + 1,
             )
         }
+        watchCountdown()
     }
 
     /**
      * From the SUMMARY, restart the quiz with only the items the learner did not
      * answer correctly this round — anything whose result is not a pass (100),
-     * i.e. wrong AND skipped. Reuses the existing [QuizItem] instances (their
+     * i.e. wrong, skipped AND not reached. Reuses the existing [QuizItem] instances (their
      * prompts are already baked in), so it needs no pool rebuild, and resets the
      * per-item state the same way [startQuiz] does. A no-op when nothing was
      * missed. Reading quizzes only (writing has no pass/fail results map).
@@ -1894,10 +2007,11 @@ class PracticeViewModel(
             val missed = quiz.items.filter { quiz.results[it.key] != 100 }
             if (missed.isEmpty()) return@update state
             state.copy(
-                quiz = quiz.begin(missed.shuffled()),
+                quiz = quiz.begin(++quizRunSeq, missed.shuffled()),
                 canvasClearKey = state.canvasClearKey + 1,
             )
         }
+        watchCountdown()
     }
 
     /**
@@ -1918,10 +2032,11 @@ class PracticeViewModel(
             val below = quiz.items.filter { quiz.needsRetake(it.key, threshold) }
             if (below.isEmpty()) return@update state
             state.copy(
-                quiz = quiz.begin(below.shuffled()),
+                quiz = quiz.begin(++quizRunSeq, below.shuffled()),
                 canvasClearKey = state.canvasClearKey + 1,
             )
         }
+        watchCountdown()
     }
 
     /** Resolves the quiz pool as an ordered list of [QuizItem]s for the source. */
@@ -1969,6 +2084,7 @@ class PracticeViewModel(
         cellRect: CellRect? = null,
         cells: List<CellRect> = emptyList(),
     ) {
+        if (endQuizIfTimeUp()) return
         val quiz = _uiState.value.quiz ?: return
         if (quiz.stage != QuizStage.RUNNING || quiz.submitted) return
         val item = quiz.current ?: return
@@ -1985,16 +2101,21 @@ class PracticeViewModel(
      * character.
      */
     fun quizAdvance() {
+        if (endQuizIfTimeUp()) return
         _uiState.update { state ->
             val quiz = state.quiz ?: return@update state
             if (quiz.stage != QuizStage.RUNNING) return@update state
             val finished = quiz.index + 1 >= quiz.items.size
-            state.copy(
-                quiz = quiz.copy(
+            val left = quiz.current?.key
+            val passedOver = if (left == null || left in quiz.submittedKeys) quiz.skippedKeys else quiz.skippedKeys + left
+            state.showingQuiz(
+                (if (finished) quiz.stopCountdown() else quiz).copy(
                     stage = if (finished) QuizStage.SUMMARY else QuizStage.RUNNING,
                     index = if (finished) quiz.index else quiz.index + 1,
                     revealed = false,
                     submitted = false,
+                    // An item on screen again is open again, not skipped.
+                    skippedKeys = if (finished) passedOver else passedOver - quiz.items[quiz.index + 1].key,
                     // Freeze the stopwatch total for the summary. Only the last
                     // item finishes the quiz, and only this path reaches SUMMARY
                     // (both writing and reading advance through here).
@@ -2004,29 +2125,29 @@ class PracticeViewModel(
                         quiz.elapsedMillis
                     },
                 ),
-                lastScore = null,
-                lastScoredCharacter = null,
-                lastWordScores = null,
-                lastWordAverage = null,
-                canvasClearKey = state.canvasClearKey + 1,
             )
         }
     }
 
-    /** "Back" in a quiz: returns to the previous character (blank canvas, writing sub-state). */
+    /**
+     * "Back" in a quiz: returns to the previous character (blank canvas, writing
+     * sub-state). A countdown the last answer stopped goes on while anything is
+     * still unanswered, so going back for a skipped item isn't free time.
+     */
     fun quizBack() {
+        if (endQuizIfTimeUp()) return
         _uiState.update { state ->
             val quiz = state.quiz ?: return@update state
             if (quiz.stage != QuizStage.RUNNING || quiz.index == 0) return@update state
-            state.copy(
-                quiz = quiz.copy(index = quiz.index - 1, revealed = false, submitted = false),
-                lastScore = null,
-                lastScoredCharacter = null,
-                lastWordScores = null,
-                lastWordAverage = null,
-                canvasClearKey = state.canvasClearKey + 1,
+            val resumes = quiz.countdownSince == null && !quiz.allAnswered
+            state.showingQuiz(
+                (if (resumes) quiz.startCountdown() else quiz).copy(
+                    index = quiz.index - 1, revealed = false, submitted = false,
+                    skippedKeys = quiz.skippedKeys - quiz.items[quiz.index - 1].key,
+                ),
             )
         }
+        watchCountdown()
     }
 
     private fun submitWriting(
@@ -2053,7 +2174,7 @@ class PracticeViewModel(
                     submitted = true, revealed = true, submittedKeys = quiz.submittedKeys + key,
                     pending = quiz.pending + (key to attempt), results = quiz.results - key,
                     incomplete = quiz.incomplete - key,
-                ),
+                ).stopCountdownIfDone(),
             )
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {

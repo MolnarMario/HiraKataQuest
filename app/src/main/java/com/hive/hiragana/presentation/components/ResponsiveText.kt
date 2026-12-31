@@ -70,7 +70,8 @@ private const val WRAPPED_LINE_HEIGHT = 1.25f
  * With [maxLines] > 1 the text wraps, and it must also fit the incoming max
  * HEIGHT — for a fixed-height slot (an answer pill) that may take two lines
  * before it has to shrink. Wrapped text also caps its line height at
- * [WRAPPED_LINE_HEIGHT] x the font size.
+ * [WRAPPED_LINE_HEIGHT] x the font size. [fitHeight] asks for the height check
+ * on one line too: a kana line can be taller than its style's line height.
  *
  * The starting size is [style]'s font size, so at font scale 1 an
  * already-fitting single-line label renders identically to a plain [Text].
@@ -84,6 +85,7 @@ fun AutoShrinkText(
     color: Color = Color.Unspecified,
     textAlign: TextAlign? = null,
     maxLines: Int = 1,
+    fitHeight: Boolean = maxLines > 1,
 ) = AutoShrinkText(
     text = remember(text) { AnnotatedString(text) },
     modifier = modifier,
@@ -92,6 +94,7 @@ fun AutoShrinkText(
     color = color,
     textAlign = textAlign,
     maxLines = maxLines,
+    fitHeight = fitHeight,
 )
 
 /** [AutoShrinkText] for text with styled spans (a bold word, a kana in the print font). */
@@ -104,6 +107,7 @@ fun AutoShrinkText(
     color: Color = Color.Unspecified,
     textAlign: TextAlign? = null,
     maxLines: Int = 1,
+    fitHeight: Boolean = maxLines > 1,
 ) {
     BoxWithConstraints(modifier) {
         val measurer = rememberTextMeasurer()
@@ -111,7 +115,7 @@ fun AutoShrinkText(
         val maxWidthPx = constraints.maxWidth
         val maxHeightPx = constraints.maxHeight
         val wraps = maxLines > 1
-        val fittedStyle = remember(text, style, minFontSize, maxWidthPx, maxHeightPx, maxLines, density) {
+        val fittedStyle = remember(text, style, minFontSize, maxWidthPx, maxHeightPx, maxLines, fitHeight, density) {
             val baseSize = if (style.fontSize.isSp) style.fontSize.value else 14f
             val floor = if (minFontSize.isSp) minFontSize.value else 9f
             if (maxWidthPx == Constraints.Infinity) return@remember style
@@ -145,10 +149,10 @@ fun AutoShrinkText(
                     maxLines = maxLines,
                     constraints = Constraints(
                         maxWidth = maxWidthPx,
-                        maxHeight = if (wraps) maxHeightPx else Constraints.Infinity,
+                        maxHeight = if (fitHeight) maxHeightPx else Constraints.Infinity,
                     ),
                 )
-                return !result.didOverflowWidth && !(wraps && result.didOverflowHeight)
+                return !result.didOverflowWidth && !(fitHeight && result.didOverflowHeight)
             }
 
             var size = baseSize

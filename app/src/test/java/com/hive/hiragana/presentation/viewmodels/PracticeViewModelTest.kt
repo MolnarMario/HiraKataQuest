@@ -1589,7 +1589,7 @@ class PracticeViewModelTest {
         assertEquals(2, vm.uiState.value.readingFlashcard!!.options.readings.size)
         vm.closeReadingFlashcards()
         vm.openQuiz(id, QuizKind.READING)
-        vm.setTimerEnabled(true)
+        vm.setTimerMode(QuizTimerMode.STOPWATCH)
         vm.startQuiz()
         advanceTimeBy(1500)
         vm.readingResult(true)
@@ -1604,6 +1604,342 @@ class PracticeViewModelTest {
         vm.quizAdvance()
         vm.retryWrong()
         assertEquals(summary.options, vm.uiState.value.quiz!!.options)
+    }
+
+    // ---- quiz countdown --------------------------------------------------
+
+    private val PracticeViewModel.quiz get() = uiState.value.quiz!!
+
+    /** A 4-item deck in a running countdown quiz of [limit] seconds. */
+    private fun kotlinx.coroutines.test.TestScope.countdownQuiz(
+        kind: QuizKind = QuizKind.READING,
+        limit: Int = 15,
+        items: Int = 4,
+        recognizer: HandwritingRecognizer = FakeRecognizer(),
+        history: FakePracticeRepository = FakePracticeRepository(),
+        reading: FakeReadingProgressRepository = FakeReadingProgressRepository(),
+    ): PracticeViewModel {
+        val vm = buildViewModel(
+            characters = deck() + character("u", "う", 3) + character("e", "え", 4),
+            recognizer = recognizer, practiceRepository = history, readingProgressRepository = reading,
+        )
+        runCurrent()
+        vm.openQuiz(kind = kind)
+        vm.setQuizCount(items)
+        vm.setTimerMode(QuizTimerMode.COUNTDOWN)
+        vm.setTimeLimit(limit)
+        vm.startQuiz()
+        runCurrent()
+        return vm
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.pass(millis: Long) {
+        advanceTimeBy(millis)
+        runCurrent()
+    }
+
+    @Test
+    fun `suggested time follows the answer type, count, source and meaning`() = runTest(dispatcher) {
+        val sets = FakePracticeSetRepository()
+        val id = sets.createSet("Words", PracticeSetType.WORDS, Script.HIRAGANA, listOf("あい", "いい"))
+        val vm = buildViewModel(
+            characters = "かきくけこさしすせそ".map { character("k$it", "$it", 3) } + deck(),
+            words = listOf(aiWord(), VocabularyWord.fromKana("いい", "good")),
+            practiceSetRepository = sets,
+        )
+        runCurrent()
+        vm.openQuiz(kind = QuizKind.READING)
+        assertEquals(QuizTimerMode.OFF, vm.quiz.timerMode)
+        assertEquals(30, vm.quiz.timeLimitSeconds) // 5 x 5, rounded up
+        vm.setReadingAnswerStyle(ReadingAnswerStyle.TYPE)
+        assertEquals(45, vm.quiz.timeLimitSeconds) // 5 x 8
+        vm.setReadingTestMeaning(true)
+        assertEquals(45, vm.quiz.timeLimitSeconds) // characters have no meaning
+        vm.setQuizCount(10)
+        assertEquals(90, vm.quiz.timeLimitSeconds) // 10 x 8
+        vm.setQuizSource(id)
+        assertEquals(30, vm.quiz.timeLimitSeconds) // 2 x (8 + 5)
+        vm.setReadingAnswerStyle(ReadingAnswerStyle.CHOICE)
+        assertEquals(30, vm.quiz.timeLimitSeconds) // 2 x (5 + 5)
+        vm.setReadingTestMeaning(false)
+        assertEquals(15, vm.quiz.timeLimitSeconds) // 2 x 5
+
+        vm.openQuiz(kind = QuizKind.WRITING)
+        assertEquals(105, vm.quiz.timeLimitSeconds) // 5 x 20
+        vm.openQuiz(id, QuizKind.WRITING)
+        assertEquals(45, vm.quiz.timeLimitSeconds) // a whole word is 20 too
+
+        assertEquals(3600, suggestedTimeLimit(items = 500, secondsPerItem = 20))
+    }
+
+    @Test
+    fun `time limit steps and range`() {
+        assertEquals(45, stepTimeLimit(30, up = true))
+        assertEquals(300, stepTimeLimit(285, up = true))
+        assertEquals(360, stepTimeLimit(300, up = true))
+        assertEquals(3600, stepTimeLimit(3585, up = true))
+        assertEquals(3600, stepTimeLimit(3600, up = true))
+        assertEquals(300, stepTimeLimit(360, up = false))
+        assertEquals(300, stepTimeLimit(345, up = false))
+        assertEquals(285, stepTimeLimit(300, up = false))
+        assertEquals(15, stepTimeLimit(15, up = false))
+    }
+
+    @Test
+    fun `the learner's time stays for retakes and an untouched one is worked out again`() = runTest(dispatcher) {
+        val vm = countdownQuiz(limit = 60)
+        vm.setTimeLimit(5)
+        assertEquals(15, vm.quiz.timeLimitSeconds)
+        vm.setTimeLimit(60)
+        vm.readingResult(true)
+        repeat(4) { vm.quizAdvance() }
+        vm.retryWrong()
+        assertEquals(3, vm.quiz.items.size)
+        assertEquals(60_000L, vm.quiz.timeLeftMillis())
+        vm.quizAdvance(); vm.quizAdvance(); vm.quizAdvance()
+        vm.startQuiz()
+        assertEquals(60_000L, vm.quiz.timeLeftMillis())
+        vm.closeQuiz()
+
+        vm.openQuiz(kind = QuizKind.WRITING)
+        vm.setTimerMode(QuizTimerMode.COUNTDOWN)
+        assertEquals(90, vm.quiz.timeLimitSeconds) // 4 x 20
+        vm.startQuiz()
+        vm.quizSubmit(inkSession(), cell())
+        repeat(4) { vm.quizAdvance() }
+        runCurrent()
+        vm.retryBelowScore(101)
+        assertEquals(1, vm.quiz.items.size)
+        assertEquals(30_000L, vm.quiz.timeLeftMillis())
+    }
+
+    @Test
+    fun `zero during an unanswered item keeps results and records nothing more`() = runTest(dispatcher) {
+        val reading = FakeReadingProgressRepository()
+        val vm = countdownQuiz(reading = reading)
+        val keys = vm.quiz.items.map { it.key }
+        vm.readingResult(true)
+        vm.quizAdvance()
+        vm.quizAdvance() // skipped
+        pass(14_999)
+        assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+        pass(1)
+        assertEquals(QuizStage.SUMMARY, vm.quiz.stage)
+        assertTrue(vm.quiz.timedOut)
+        assertEquals(mapOf(keys[0] to 100), vm.quiz.results)
+        assertEquals(keys.drop(2), keys.filter { vm.quiz.notReached(it) })
+        // Late taps change nothing.
+        vm.readingResult(false)
+        vm.quizAdvance()
+        vm.quizBack()
+        runCurrent()
+        assertEquals(1, reading.recorded.size)
+        assertEquals(1, vm.quiz.results.size)
+        vm.retryWrong()
+        assertEquals(keys.drop(1).toSet(), vm.quiz.items.map { it.key }.toSet())
+        assertFalse(vm.quiz.timedOut)
+        assertFalse(vm.quiz.lastSeconds)
+    }
+
+    /** The clock itself decides, even before the waiting job gets to run. */
+    @Test
+    fun `an answer at zero is dropped before the job has run`() = runTest(dispatcher) {
+        for (kind in QuizKind.entries) {
+            val history = FakePracticeRepository()
+            val reading = FakeReadingProgressRepository()
+            val vm = countdownQuiz(kind = kind, history = history, reading = reading)
+            dispatcher.scheduler.advanceTimeBy(15_000) // up to, not including, tasks due now
+            assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+            if (kind == QuizKind.READING) vm.readingResult(true) else vm.quizSubmit(inkSession(), cell())
+            assertTrue(vm.quiz.timedOut)
+            runCurrent()
+            assertTrue(vm.quiz.results.isEmpty())
+            assertTrue(reading.recorded.isEmpty() && history.recorded.isEmpty())
+        }
+    }
+
+    /**
+     * The screen reports a word only once its meaning is answered too, so at
+     * zero in between there is no result, not even for a wrong reading.
+     */
+    @Test
+    fun `zero between a word's reading and its meaning leaves it not reached`() = runTest(dispatcher) {
+        val sets = FakePracticeSetRepository()
+        val reading = FakeReadingProgressRepository()
+        val id = sets.createSet("Words", PracticeSetType.WORDS, Script.HIRAGANA, listOf("あい"))
+        val vm = buildViewModel(words = listOf(aiWord()), practiceSetRepository = sets, readingProgressRepository = reading)
+        runCurrent()
+        vm.openQuiz(id, QuizKind.READING)
+        vm.setReadingTestMeaning(true)
+        vm.setTimerMode(QuizTimerMode.COUNTDOWN)
+        vm.startQuiz()
+        pass(15_000)
+        vm.readingResult(false) // the meaning, tapped too late
+        runCurrent()
+        assertTrue(vm.quiz.notReached("あい"))
+        assertTrue(reading.recorded.isEmpty())
+    }
+
+    @Test
+    fun `the clock stops at the last answer and never turns into a timeout`() = runTest(dispatcher) {
+        val vm = countdownQuiz(items = 2)
+        vm.readingResult(true)
+        vm.quizAdvance()
+        pass(9_000)
+        vm.readingResult(false)
+        pass(60_000)
+        assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+        // Going back with everything answered keeps it stopped.
+        vm.quizBack()
+        pass(60_000)
+        vm.quizAdvance()
+        vm.quizAdvance()
+        assertEquals(QuizStage.SUMMARY, vm.quiz.stage)
+        assertFalse(vm.quiz.timedOut)
+        assertEquals(6_000L, vm.quiz.timeLeftMillis())
+    }
+
+    @Test
+    fun `going back for a skipped item after the last answer restarts the clock`() = runTest(dispatcher) {
+        val vm = countdownQuiz(items = 3)
+        vm.quizAdvance()
+        vm.quizAdvance()
+        val open = vm.quiz.items[1].key
+        pass(5_000)
+        vm.readingResult(true)
+        pass(60_000)
+        vm.quizBack()
+        pass(9_999)
+        assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+        pass(1)
+        assertTrue(vm.quiz.timedOut)
+        // The one on screen was open again; the other stays skipped.
+        assertEquals(listOf(open), vm.quiz.items.map { it.key }.filter { vm.quiz.notReached(it) })
+    }
+
+    @Test
+    fun `the countdown waits in the background and the stopwatch does not`() = runTest(dispatcher) {
+        val vm = countdownQuiz()
+        pass(4_000)
+        vm.pauseQuizCountdown()
+        pass(600_000)
+        assertEquals(11_000L, vm.quiz.timeLeftMillis())
+        assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+        vm.resumeQuizCountdown()
+        vm.resumeQuizCountdown()
+        pass(999)
+        assertFalse(vm.quiz.lastSeconds)
+        pass(1)
+        assertTrue(vm.quiz.lastSeconds)
+        pass(9_999)
+        assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+        pass(1)
+        assertTrue(vm.quiz.timedOut)
+        vm.closeQuiz()
+
+        // A clock the last answer stopped stays stopped.
+        vm.openQuiz(kind = QuizKind.READING)
+        vm.setQuizCount(1)
+        vm.setTimerMode(QuizTimerMode.COUNTDOWN)
+        vm.startQuiz()
+        vm.readingResult(true)
+        vm.pauseQuizCountdown()
+        vm.resumeQuizCountdown()
+        pass(60_000)
+        assertFalse(vm.quiz.timedOut)
+        assertEquals(15_000L, vm.quiz.timeLeftMillis())
+
+        vm.openQuiz(kind = QuizKind.READING)
+        vm.setTimerMode(QuizTimerMode.STOPWATCH)
+        vm.startQuiz()
+        vm.pauseQuizCountdown()
+        pass(20_000)
+        vm.resumeQuizCountdown()
+        repeat(4) { vm.quizAdvance() }
+        assertEquals(20_000L, vm.quiz.elapsedMillis)
+        assertNull(vm.quiz.timeLeftMillis())
+    }
+
+    @Test
+    fun `the countdown waits while a memory hint is being written`() = runTest(dispatcher) {
+        val vm = countdownQuiz(items = 1)
+        pass(4_000)
+        vm.setEditingMnemonic(true)
+        pass(600_000)
+        assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+        assertEquals(11_000L, vm.quiz.timeLeftMillis())
+
+        // Leaving the app and coming back doesn't restart it under the editor.
+        vm.pauseQuizCountdown()
+        vm.resumeQuizCountdown()
+        pass(600_000)
+        assertEquals(11_000L, vm.quiz.timeLeftMillis())
+
+        // The editor closing in the background doesn't restart it either.
+        vm.pauseQuizCountdown()
+        vm.setEditingMnemonic(false)
+        pass(600_000)
+        assertEquals(11_000L, vm.quiz.timeLeftMillis())
+        vm.resumeQuizCountdown()
+        pass(11_000)
+        assertTrue(vm.quiz.timedOut)
+    }
+
+    @Test
+    fun `an old countdown never ends a newer run`() = runTest(dispatcher) {
+        val vm = countdownQuiz(items = 1)
+        pass(10_000)
+        vm.quizAdvance()
+        vm.startQuiz() // Quiz again
+        pass(14_999)
+        assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+        val oldRun = vm.quiz.runId
+
+        vm.closeQuiz()
+        vm.openQuiz(kind = QuizKind.READING)
+        vm.setTimerMode(QuizTimerMode.COUNTDOWN)
+        vm.startQuiz()
+        assertTrue(vm.quiz.runId > oldRun)
+        pass(29_999)
+        assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+        pass(1)
+        assertTrue(vm.quiz.timedOut)
+    }
+
+    @Test
+    fun `writing submitted before zero gets its score after it`() = runTest(dispatcher) {
+        val recognizer = ControllableRecognizer()
+        val vm = countdownQuiz(QuizKind.WRITING, recognizer = recognizer)
+        val item = vm.quiz.current!!
+        pass(14_500)
+        vm.quizSubmit(inkSession(), cell())
+        pass(500)
+        assertTrue(vm.quiz.timedOut)
+        assertEquals(setOf(item.key), vm.quiz.pending.keys)
+        assertFalse(vm.quiz.notReached(item.key))
+        recognizer.complete(item.answer, RecognitionResult(false, null, "other"))
+        runCurrent()
+        assertTrue(vm.quiz.pending.isEmpty())
+        assertTrue(vm.quiz.results.getValue(item.key) < 80)
+        assertNull(vm.uiState.value.lastScore)
+    }
+
+    @Test
+    fun `writing submitted as the last item finishes with time left`() = runTest(dispatcher) {
+        val recognizer = ControllableRecognizer()
+        val vm = countdownQuiz(QuizKind.WRITING, items = 1, recognizer = recognizer)
+        val item = vm.quiz.current!!
+        pass(14_000)
+        vm.quizSubmit(inkSession(), cell())
+        pass(1_500)
+        assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+        vm.quizAdvance()
+        assertFalse(vm.quiz.timedOut)
+        assertEquals(1_000L, vm.quiz.timeLeftMillis())
+        recognizer.complete(item.answer, RecognitionResult(false, null, "other"))
+        runCurrent()
+        assertTrue(item.key in vm.quiz.results)
+        assertTrue(vm.quiz.pending.isEmpty())
     }
 
     @Test
