@@ -214,6 +214,8 @@ private fun MatchTileView(
             textAlign = TextAlign.Center,
             // Short kana words stay on one line, like everywhere in the app.
             maxLines = if (kind == MatchTextKind.KANA && KanaUnits.split(tile.text).size <= ONE_LINE_MAX) 1 else 2,
+            // The smallest tile is lower than a full-size line of kana.
+            fitHeight = true,
         )
         if (matched || wrong) {
             Icon(
