@@ -324,7 +324,7 @@ fun QuizScreen(
 private val ReadingRevealReserve = 150.dp
 
 /** Reading-quiz answer styles shown on the setup card. */
-private val READING_ANSWER_CHOICES = listOf(
+internal val READING_ANSWER_CHOICES = listOf(
     ReadingAnswerStyle.CHOICE to "Choose",
     ReadingAnswerStyle.TYPE to "Type",
     ReadingAnswerStyle.MATCH to "Match",

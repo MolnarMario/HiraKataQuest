@@ -3,6 +3,7 @@ package com.hive.hiragana.presentation.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,12 +15,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -32,6 +33,7 @@ import com.hive.hiragana.presentation.components.fontScaleFraction
 import com.hive.hiragana.presentation.components.toNonScalingSp
 import com.hive.hiragana.presentation.theme.LocalKanaColors
 import com.hive.hiragana.presentation.theme.correctColor
+import com.hive.hiragana.presentation.viewmodels.MatchQuiz
 import com.hive.hiragana.presentation.viewmodels.QuizState
 import com.hive.hiragana.presentation.viewmodels.ReadingDirection
 import com.hive.hiragana.presentation.viewmodels.WordQuizItem
@@ -45,8 +47,7 @@ internal fun matchInstruction(words: Boolean, reverse: Boolean, meaning: Boolean
 }
 
 /**
- * The READING quiz's running screen with the Match answer type: a line that
- * says what to do and how the latest try went, over the matching board. The
+ * The READING quiz's running screen with the Match answer type. The
  * ViewModel owns the board, its waiting times and the way to the summary.
  */
 @Composable
@@ -59,22 +60,6 @@ internal fun MatchQuizRunning(
     var showExitConfirm by rememberSaveable { mutableStateOf(false) }
     // Wins over PracticeScreen's Back, which would close the quiz unasked.
     BackHandler { showExitConfirm = true }
-
-    val reverse = quiz.readingDirection == ReadingDirection.ROMAJI_TO_KANA
-    val instruction = matchInstruction(
-        words = quiz.items.first() is WordQuizItem,
-        reverse = reverse,
-        meaning = match.round.meaning,
-    )
-    // A later round changes what to do without a tap, so it is read out.
-    val view = LocalView.current
-    var saidRound by rememberSaveable(quiz.runId) { mutableIntStateOf(0) }
-    LaunchedEffect(quiz.runId, match.roundIndex) {
-        if (saidRound != match.roundIndex) {
-            saidRound = match.roundIndex
-            view.announceForAccessibility(instruction)
-        }
-    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -93,46 +78,78 @@ internal fun MatchQuizRunning(
         }
         StudyProgressBar(number = match.matchedPairs, total = match.totalPairs)
 
-        // Always the same height, so the board never moves.
-        val feedback = match.feedback
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp * fontScaleFraction())
-                .padding(horizontal = 16.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            AutoShrinkText(
-                text = feedback?.text ?: instruction,
-                style = MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center,
-                color = when {
-                    feedback == null -> MaterialTheme.colorScheme.onBackground
-                    feedback.kana != null -> correctColor(LocalKanaColors.current.isDark)
-                    else -> MaterialTheme.colorScheme.error
-                },
-            )
-        }
-        val prompts = if (reverse) MatchTextKind.READING else MatchTextKind.KANA
-        val answers = when {
-            match.round.meaning -> MatchTextKind.MEANING
-            reverse -> MatchTextKind.KANA
-            else -> MatchTextKind.READING
-        }
-        MatchBoardView(
-            board = match.board,
-            leftKind = prompts,
-            rightKind = answers,
+        MatchPanel(
+            match = match,
+            words = quiz.items.first() is WordQuizItem,
+            reverse = quiz.readingDirection == ReadingDirection.ROMAJI_TO_KANA,
             onTap = onTap,
-            round = quiz.runId to match.roundIndex,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
         )
     }
 
     if (showExitConfirm) {
         ExitReadingQuizDialog(onDismiss = { showExitConfirm = false }, onExit = onClose)
     }
+}
+
+/**
+ * The line that says what to do and how the latest try went, over the board.
+ * Shared by the quiz and flashcard practice, which marks a miss in its own
+ * [missColor] instead of the error red.
+ */
+@Composable
+internal fun ColumnScope.MatchPanel(
+    match: MatchQuiz,
+    words: Boolean,
+    reverse: Boolean,
+    onTap: (MatchSide, Int) -> Unit,
+    missColor: Color? = null,
+) {
+    val instruction = matchInstruction(words, reverse, match.round.meaning)
+    // A later round changes what to do without a tap, so it is read out.
+    val view = LocalView.current
+    val round = "${match.runId}-${match.roundIndex}"
+    var saidRound by rememberSaveable { mutableStateOf(round) }
+    LaunchedEffect(round) {
+        if (saidRound != round) {
+            saidRound = round
+            view.announceForAccessibility(instruction)
+        }
+    }
+
+    // Always the same height, so the board never moves.
+    val feedback = match.feedback
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp * fontScaleFraction())
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        AutoShrinkText(
+            text = feedback?.text ?: instruction,
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+            color = when {
+                feedback == null -> MaterialTheme.colorScheme.onBackground
+                feedback.kana != null -> correctColor(LocalKanaColors.current.isDark)
+                else -> missColor ?: MaterialTheme.colorScheme.error
+            },
+        )
+    }
+    MatchBoardView(
+        board = match.board,
+        leftKind = if (reverse) MatchTextKind.READING else MatchTextKind.KANA,
+        rightKind = when {
+            match.round.meaning -> MatchTextKind.MEANING
+            reverse -> MatchTextKind.KANA
+            else -> MatchTextKind.READING
+        },
+        onTap = onTap,
+        round = round,
+        missColor = missColor,
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+    )
 }
