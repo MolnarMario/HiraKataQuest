@@ -15,14 +15,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Create
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
@@ -59,12 +58,12 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.intl.LocaleList
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.res.ResourcesCompat
 import com.hive.hiragana.R
 import com.hive.hiragana.domain.audio.VoiceStatus
+import com.hive.hiragana.domain.matching.MatchSide
 import com.hive.hiragana.domain.model.HiraganaCharacter
 import com.hive.hiragana.domain.model.MeaningMatch
 import com.hive.hiragana.domain.model.PrintDivergence
@@ -94,6 +93,7 @@ import com.hive.hiragana.presentation.components.toNonScalingSp
 import com.hive.hiragana.presentation.theme.LocalKanaColors
 import com.hive.hiragana.presentation.theme.correctColor
 import com.hive.hiragana.presentation.theme.practiceMissColor
+import com.hive.hiragana.presentation.viewmodels.ReadingAnswerStyle
 import com.hive.hiragana.presentation.viewmodels.ReadingFlashcardState
 import kotlin.random.Random
 
@@ -160,20 +160,22 @@ private val MinGlyphShare = 48.dp
  * Reading-track flashcard study: flip through the scoped deck/words. The front
  * shows the printed (gothic) glyph/word.
  *
- * A **Typing | Multiple choice segmented control at the top** switches between
- * two equal study styles, flippable at any time:
- * - **Multiple choice** — tap the reading among deck distractors; the card
- *   reveals Correct!/Not quite + the answer, then Next advances.
- * - **Typing** — productive recall: a romaji field with an inline Check/Next
+ * A **Choose | Type | Match control at the top** switches between equal study
+ * styles at any time:
+ * - **Choose** — tap the reading among deck distractors; the card reveals
+ *   Correct!/Not quite + the answer, then Next advances.
+ * - **Type** — productive recall: a romaji field with an inline Check/Next
  *   button (~2/3 field, 1/3 button); type + Check (or the keyboard's Done)
  *   reveals the answer via the lenient [RomajiMatch]. Once revealed the field
  *   stops accepting input (the answer is locked) but keeps focus so the
  *   keyboard stays open, and its bottom-right key becomes Next — the whole run
  *   can be driven from the keyboard without it ever closing.
+ * - **Match** — the board of the reading quiz ([MatchPanel]) takes the place of
+ *   the card and the bottom section, in endless rounds through the deck.
  *
  * An optional **"Also test meaning"** toggle (words only — characters have no
  * meaning) adds a second step: after the reading, the learner answers what the
- * word means, in the SAME style (type it in Typing, tap it in Multiple choice).
+ * word means, in the SAME style (type it, tap it, or match it in a round of its own).
  * The card reveals both results together. Shown only for word decks.
  *
  * Pure study — answers are deliberately NOT recorded into the reading-quiz
@@ -189,7 +191,7 @@ private val MinGlyphShare = 48.dp
  * safety. Nothing clips when the keyboard shrinks the window (adjustResize; on
  * API 30+ the IME arrives via PracticeScreen's safeDrawing inset host instead).
  * The field keeps focus across card flips, so the keyboard stays open for a
- * smooth run; it only closes when switching to Multiple choice.
+ * smooth run; it only closes when switching to Choose or Match.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -197,6 +199,8 @@ fun ReadingFlashcardScreen(
     state: ReadingFlashcardState,
     onReveal: (Boolean) -> Unit,
     onNext: () -> Unit,
+    onSetAnswerStyle: (ReadingAnswerStyle) -> Unit,
+    onMatchTap: (MatchSide, Int) -> Unit,
     onClose: () -> Unit,
     onSpeak: (String) -> Unit,
     ttsStatus: VoiceStatus,
@@ -224,9 +228,9 @@ fun ReadingFlashcardScreen(
     // to type. ん/を read normally, so markCard is false and they type as usual.
     val readingAnswer = SpecialKana.readingLabel(card.glyph) ?: card.romaji
     val markCard = SpecialKana.readingLabel(card.glyph) != null
-    var typingMode by rememberSaveable { mutableStateOf(false) }
-    // Typing is suppressed on a mark card even when the toggle is on.
-    val effectiveTyping = typingMode && !markCard
+    val match = state.match
+    // Typing is suppressed on a mark card even when Type is selected.
+    val effectiveTyping = state.answerStyle == ReadingAnswerStyle.TYPE && !markCard
     // Reading answer + result (shared by both answer styles). Keyed on
     // state.serial, NOT state.index: a 1-card deck wraps index 0→0 on Next, so
     // an index key would never reset and the card would re-reveal forever off
@@ -288,8 +292,8 @@ fun ReadingFlashcardScreen(
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
 
-    // Keyboard follows the toggle: opens when typing is turned on, closes when
-    // it's turned off. Focus is never cleared on Next, so it stays open across
+    // Keyboard follows the answer type: opens with Type, closes with the
+    // others. Focus is never cleared on Next, so it stays open across
     // cards for a continuous flow.
     LaunchedEffect(effectiveTyping) {
         if (effectiveTyping) {
@@ -331,23 +335,26 @@ fun ReadingFlashcardScreen(
                 IconButton(onClick = onClose) {
                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close flashcards")
                 }
-                Text(
+                AutoShrinkText(
                     // Slightly smaller than the title scale so the meaning toggle
-                    // fits beside it; takes the leftover width and truncates first.
-                    text = "Card ${state.index + 1} of ${state.cards.size}",
+                    // fits beside it; takes the leftover width and shrinks first.
+                    text = if (match != null) "Match ${match.matchedPairs} of ${match.totalPairs}"
+                    else "Card ${state.index + 1} of ${state.cards.size}",
                     style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    minFontSize = 10.dp.toNonScalingSp(),
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                 )
                 // Words can also be quizzed on their MEANING (characters have
                 // none, so this is hidden for a character deck). It sits in the
                 // top-right corner to save a full row; flippable mid-run. The
                 // meaning is asked in the SAME style as the reading, after it.
                 if (isWordDeck) {
-                    Text(
+                    AutoShrinkText(
                         text = "Test meaning",
                         style = MaterialTheme.typography.labelLarge,
+                        minFontSize = 10.dp.toNonScalingSp(),
+                        // Leaves the count beside it half the row at large fonts.
+                        modifier = Modifier.widthIn(max = 110.dp),
                     )
                     // The Material switch is oversized next to a label-scale
                     // caption, so scale it down to read as proportional to it.
@@ -361,376 +368,386 @@ fun ReadingFlashcardScreen(
                 }
             }
 
-            StudyProgressBar(number = state.index + 1, total = state.cards.size)
+            StudyProgressBar(
+                number = match?.matchedPairs ?: (state.index + 1),
+                total = match?.totalPairs ?: state.cards.size,
+            )
 
-            // Two EQUAL study methods, so a segmented control — not an on/off
-            // switch, which would frame one as the default and the other as an
-            // "enabled" extra. The selected half is filled; neither is subordinate.
-            // Checkmark when active (clear "selected" cue); the mode's own
-            // icon when not.
+            // Equal ways to study, so a pick-one row, not an on/off switch. No
+            // icons or checkmark, so all three stay on one line at large fonts.
             ChoiceRow(
-                labels = listOf("Typing", "Multiple choice"),
-                selectedIndex = if (typingMode) 0 else 1,
-                onSelect = { typingMode = it == 0 },
-                icons = listOf(Icons.Filled.Create, Icons.AutoMirrored.Filled.List),
+                labels = READING_ANSWER_CHOICES.map { it.second },
+                selectedIndex = READING_ANSWER_CHOICES.indexOfFirst { it.first == state.answerStyle },
+                onSelect = { onSetAnswerStyle(READING_ANSWER_CHOICES[it].first) },
+                showCheckmark = false,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             )
 
-            // Card area. The glyph and the result/meaning region get FIXED
-            // shares of the card height, so the word stays exactly the same
-            // size before and after the result shows — the result region is
-            // reserved even while blank, rather than stealing height from the
-            // glyph on reveal. The result region scrolls if a long meaning +
-            // badge can't fit its share (never clips).
-            BoxWithConstraints(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                val avail = maxHeight
-                val vPad = when {
-                    avail >= 360.dp -> 32.dp
-                    avail >= 240.dp -> 20.dp
-                    else -> 10.dp
-                }
-                // The card's inner height is constant across the question and
-                // answer states, so capping against it keeps the reserve
-                // constant too. The cap only bites when the card is tiny (S26 at
-                // font 2.0 with the keyboard up: ~95dp, less than the reserve),
-                // where it used to squeeze the glyph to a sliver. The glyph is
-                // what the learner is answering about, so it keeps at least
-                // MinGlyphShare or half the card, whichever is smaller.
-                val cardInner = (avail - vPad * 2 - CardInnerPad * 2).coerceAtLeast(0.dp)
-                val revealReserve = rememberRevealReserve()
-                    .coerceAtMost(maxOf(cardInner - MinGlyphShare, cardInner / 2))
-                val gap = when {
-                    avail >= 320.dp -> 16.dp
-                    avail >= 240.dp -> 10.dp
-                    else -> 8.dp
-                }
-                // A lone mark reveals its role, not its placeholder romaji.
-                val revealReading = SpecialKana.readingLabel(card.glyph) ?: card.romaji
-                val stacks = rememberRevealStacks(
-                    reading = revealReading,
-                    meaning = card.meaning,
-                    marked = needMeaning,
-                    width = maxWidth - CardSideGap * 2 - CardInnerSide * 2,
+            if (match != null) {
+                MatchPanel(
+                    match = match,
+                    words = isWordDeck,
+                    reverse = false,
+                    onTap = onMatchTap,
+                    missColor = practiceMissColor(LocalKanaColors.current.isDark),
                 )
-                Column(
+            } else {
+                // Card area. The glyph and the result/meaning region get FIXED
+                // shares of the card height, so the word stays exactly the same
+                // size before and after the result shows — the result region is
+                // reserved even while blank, rather than stealing height from the
+                // glyph on reveal. The result region scrolls if a long meaning +
+                // badge can't fit its share (never clips).
+                BoxWithConstraints(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = CardSideGap, vertical = vPad),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .weight(1f)
+                        .fillMaxWidth(),
                 ) {
-                    Card(
+                    val avail = maxHeight
+                    val vPad = when {
+                        avail >= 360.dp -> 32.dp
+                        avail >= 240.dp -> 20.dp
+                        else -> 10.dp
+                    }
+                    // The card's inner height is constant across the question and
+                    // answer states, so capping against it keeps the reserve
+                    // constant too. The cap only bites when the card is tiny (S26 at
+                    // font 2.0 with the keyboard up: ~95dp, less than the reserve),
+                    // where it used to squeeze the glyph to a sliver. The glyph is
+                    // what the learner is answering about, so it keeps at least
+                    // MinGlyphShare or half the card, whichever is smaller.
+                    val cardInner = (avail - vPad * 2 - CardInnerPad * 2).coerceAtLeast(0.dp)
+                    val revealReserve = rememberRevealReserve()
+                        .coerceAtMost(maxOf(cardInner - MinGlyphShare, cardInner / 2))
+                    val gap = when {
+                        avail >= 320.dp -> 16.dp
+                        avail >= 240.dp -> 10.dp
+                        else -> 8.dp
+                    }
+                    // A lone mark reveals its role, not its placeholder romaji.
+                    val revealReading = SpecialKana.readingLabel(card.glyph) ?: card.romaji
+                    val stacks = rememberRevealStacks(
+                        reading = revealReading,
+                        meaning = card.meaning,
+                        marked = needMeaning,
+                        width = maxWidth - CardSideGap * 2 - CardInnerSide * 2,
+                    )
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
+                            .fillMaxSize()
+                            .padding(horizontal = CardSideGap, vertical = vPad),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Column(
+                        Card(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = CardInnerSide, vertical = CardInnerPad),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                                .fillMaxWidth()
+                                .weight(1f),
                         ) {
-                            // The glyph takes the LEFTOVER above the reveal's fixed
-                            // reserve ([RevealReserve]). Because that reserve is a
-                            // constant and the card height is constant (the bottom
-                            // section reserves a constant height — see below), the
-                            // glyph's box is identical in the question and answer
-                            // states, so the glyph stays the exact same size AND
-                            // position when you answer. Nothing jumps on reveal.
-                            // FlashcardGlyph also size-caps itself, so extra
-                            // leftover on a tall screen is just padding, never a
-                            // stretched glyph.
-                            BoxWithConstraints(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                FlashcardGlyph(
-                                    glyph = card.glyph,
-                                    boxWidth = this.maxWidth,
-                                    boxHeight = this.maxHeight,
-                                )
-                            }
-                            // Result/meaning region: the FIXED [RevealReserve]
-                            // height (see its doc for the sizing rule + the ⚠️
-                            // warning), reserved in both states so the glyph above
-                            // never moves. verticalScroll is an extreme-font safety
-                            // only; at normal sizes nothing scrolls. Content is
-                            // BOTTOM-aligned (was centered) so the short pre-answer
-                            // prompt sits right above the answer pills instead of
-                            // floating mid-reserve with a dead gap below it (device
-                            // feedback, 2026-08-22) — the reserve's own box is
-                            // unaffected, so the glyph above never moves.
                             Column(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(revealReserve)
-                                    .verticalScroll(rememberScrollState()),
+                                    .fillMaxSize()
+                                    .padding(horizontal = CardInnerSide, vertical = CardInnerPad),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(
-                                    // A stacked reveal is taller; tighter gaps keep it in the reserve.
-                                    if (state.revealed && stacks) gap / 2 else gap,
-                                    Alignment.Bottom,
-                                ),
                             ) {
-                                if (state.revealed) {
-                                val verdict = state.streakMessage
-                                    ?: if (allOk) "Correct!" else "Not quite"
-                                AnnounceVerdict(verdict)
-                                AutoShrinkText(
-                                    // The streak encouragement is the headline; a
-                                    // gentle amber streak-broken line stands in for
-                                    // "Not quite" (practice is low-stakes). One
-                                    // line: a second pushed the badges out of the
-                                    // reserve (360dp, font 1.3).
-                                    text = verdict,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = if (allOk) {
-                                        correctColor(LocalKanaColors.current.isDark)
-                                    } else {
-                                        practiceMissColor(LocalKanaColors.current.isDark)
-                                    },
-                                )
-                                // Reading · audio · meaning on ONE line, or stacked
-                                // when they can't fit. When meaning was tested,
-                                // each part carries a ✓/✗ so the learner sees
-                                // which step they missed.
-                                ReadingReveal(
-                                    reading = revealReading,
-                                    meaning = card.meaning,
-                                    stacked = stacks,
-                                    readingMark = if (needMeaning) {
-                                        { ResultMark(readingOk == true) }
-                                    } else {
-                                        null
-                                    },
-                                    meaningMark = if (needMeaning) {
-                                        { ResultMark(meaningOk == true) }
-                                    } else {
-                                        null
-                                    },
+                                // The glyph takes the LEFTOVER above the reveal's fixed
+                                // reserve ([RevealReserve]). Because that reserve is a
+                                // constant and the card height is constant (the bottom
+                                // section reserves a constant height — see below), the
+                                // glyph's box is identical in the question and answer
+                                // states, so the glyph stays the exact same size AND
+                                // position when you answer. Nothing jumps on reveal.
+                                // FlashcardGlyph also size-caps itself, so extra
+                                // leftover on a tall screen is just padding, never a
+                                // stretched glyph.
+                                BoxWithConstraints(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    PronunciationButton(
+                                    FlashcardGlyph(
                                         glyph = card.glyph,
-                                        status = ttsStatus,
-                                        onSpeak = onSpeak,
+                                        boxWidth = this.maxWidth,
+                                        boxHeight = this.maxHeight,
                                     )
                                 }
-                                // Both badges share ONE row so the reveal stays 3
-                                // rows (see RevealReserve). The divergence warning
-                                // (only さ/き/り) keeps its text; the mnemonic chip
-                                // goes icon-only when the divergence badge is also
-                                // present so the pair fits 360dp — the same rule
-                                // the practice footer uses. Each badge renders
-                                // nothing when it has no content, so this Row is
-                                // usually just the mnemonic chip (or empty).
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                // Result/meaning region: the FIXED [RevealReserve]
+                                // height (see its doc for the sizing rule + the ⚠️
+                                // warning), reserved in both states so the glyph above
+                                // never moves. verticalScroll is an extreme-font safety
+                                // only; at normal sizes nothing scrolls. Content is
+                                // BOTTOM-aligned (was centered) so the short pre-answer
+                                // prompt sits right above the answer pills instead of
+                                // floating mid-reserve with a dead gap below it (device
+                                // feedback, 2026-08-22) — the reserve's own box is
+                                // unaffected, so the glyph above never moves.
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(revealReserve)
+                                        .verticalScroll(rememberScrollState()),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(
+                                        // A stacked reveal is taller; tighter gaps keep it in the reserve.
+                                        if (state.revealed && stacks) gap / 2 else gap,
+                                        Alignment.Bottom,
+                                    ),
                                 ) {
-                                    PrintDivergenceBadge(
-                                        unitCharacters = cardUnits,
-                                        label = "Looks different in handwriting",
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                    SpecialKanaBadge(
-                                        unitCharacters = cardUnits,
-                                        iconOnly = hasDivergence,
-                                    )
-                                    KanjiBadge(
-                                        kanji = card.kanji.takeIf { kanjiHintsEnabled },
-                                        reading = card.romaji,
-                                        meaning = card.meaning.orEmpty(),
-                                        kanjiUsage = card.kanjiUsage,
-                                        otherForms = card.otherKanjiForms,
-                                        compact = hasDivergence || hasSpecial,
-                                    )
-                                    if (mnemonicsEnabled) {
-                                        MnemonicBadge(
-                                            unitCharacters = cardUnits,
-                                            iconOnly = hasDivergence || hasSpecial || hasKanji,
-                                            mnemonicChoices = mnemonicChoices,
-                                            onChoose = onChooseMnemonic,
-                                            customs = customMnemonics,
-                                        )
-                                    }
-                                }
-                            } else if (inMeaningPhase) {
-                                // Reading answered — confirm it, then ask the meaning.
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    ResultMark(readingOk == true)
-                                    Text(
-                                        text = "Reading: ${card.romaji}",
+                                    if (state.revealed) {
+                                    val verdict = state.streakMessage
+                                        ?: if (allOk) "Correct!" else "Not quite"
+                                    AnnounceVerdict(verdict)
+                                    AutoShrinkText(
+                                        // The streak encouragement is the headline; a
+                                        // gentle amber streak-broken line stands in for
+                                        // "Not quite" (practice is low-stakes). One
+                                        // line: a second pushed the badges out of the
+                                        // reserve (360dp, font 1.3).
+                                        text = verdict,
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (allOk) {
+                                            correctColor(LocalKanaColors.current.isDark)
+                                        } else {
+                                            practiceMissColor(LocalKanaColors.current.isDark)
+                                        },
                                     )
-                                }
-                                Text(
-                                    text = "What does it mean?",
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
-                            } else {
-                                // Pre-answer: the reserved result region is
-                                // otherwise blank, so the Hint + Kanji buttons
-                                // sit here and are replaced by the result on
-                                // reveal — nothing moves. Both are opt-in taps
-                                // (each renders nothing when unavailable): the
-                                // Hint keyword nudges the sound; the "Kanji"
-                                // button opens the reference glyph for the word.
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (mnemonicsEnabled) {
-                                        MnemonicHintButton(
-                                            unitCharacters = cardUnits,
-                                            showGlyph = true,
-                                            mnemonicChoices = mnemonicChoices,
-                                            onChoose = onChooseMnemonic,
-                                            customs = customMnemonics,
+                                    // Reading · audio · meaning on ONE line, or stacked
+                                    // when they can't fit. When meaning was tested,
+                                    // each part carries a ✓/✗ so the learner sees
+                                    // which step they missed.
+                                    ReadingReveal(
+                                        reading = revealReading,
+                                        meaning = card.meaning,
+                                        stacked = stacks,
+                                        readingMark = if (needMeaning) {
+                                            { ResultMark(readingOk == true) }
+                                        } else {
+                                            null
+                                        },
+                                        meaningMark = if (needMeaning) {
+                                            { ResultMark(meaningOk == true) }
+                                        } else {
+                                            null
+                                        },
+                                    ) {
+                                        PronunciationButton(
+                                            glyph = card.glyph,
+                                            status = ttsStatus,
+                                            onSpeak = onSpeak,
                                         )
                                     }
-                                    KanjiBadge(
-                                        kanji = card.kanji.takeIf { kanjiHintsEnabled },
-                                        reading = card.romaji,
-                                        meaning = card.meaning.orEmpty(),
-                                        kanjiUsage = card.kanjiUsage,
-                                        otherForms = card.otherKanjiForms,
+                                    // Both badges share ONE row so the reveal stays 3
+                                    // rows (see RevealReserve). The divergence warning
+                                    // (only さ/き/り) keeps its text; the mnemonic chip
+                                    // goes icon-only when the divergence badge is also
+                                    // present so the pair fits 360dp — the same rule
+                                    // the practice footer uses. Each badge renders
+                                    // nothing when it has no content, so this Row is
+                                    // usually just the mnemonic chip (or empty).
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        PrintDivergenceBadge(
+                                            unitCharacters = cardUnits,
+                                            label = "Looks different in handwriting",
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        SpecialKanaBadge(
+                                            unitCharacters = cardUnits,
+                                            iconOnly = hasDivergence,
+                                        )
+                                        KanjiBadge(
+                                            kanji = card.kanji.takeIf { kanjiHintsEnabled },
+                                            reading = card.romaji,
+                                            meaning = card.meaning.orEmpty(),
+                                            kanjiUsage = card.kanjiUsage,
+                                            otherForms = card.otherKanjiForms,
+                                            compact = hasDivergence || hasSpecial,
+                                        )
+                                        if (mnemonicsEnabled) {
+                                            MnemonicBadge(
+                                                unitCharacters = cardUnits,
+                                                iconOnly = hasDivergence || hasSpecial || hasKanji,
+                                                mnemonicChoices = mnemonicChoices,
+                                                onChoose = onChooseMnemonic,
+                                                customs = customMnemonics,
+                                            )
+                                        }
+                                    }
+                                } else if (inMeaningPhase) {
+                                    // Reading answered — confirm it, then ask the meaning.
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        ResultMark(readingOk == true)
+                                        Text(
+                                            text = "Reading: ${card.romaji}",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Text(
+                                        text = "What does it mean?",
+                                        style = MaterialTheme.typography.titleMedium,
                                     )
+                                } else {
+                                    // Pre-answer: the reserved result region is
+                                    // otherwise blank, so the Hint + Kanji buttons
+                                    // sit here and are replaced by the result on
+                                    // reveal — nothing moves. Both are opt-in taps
+                                    // (each renders nothing when unavailable): the
+                                    // Hint keyword nudges the sound; the "Kanji"
+                                    // button opens the reference glyph for the word.
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (mnemonicsEnabled) {
+                                            MnemonicHintButton(
+                                                unitCharacters = cardUnits,
+                                                showGlyph = true,
+                                                mnemonicChoices = mnemonicChoices,
+                                                onChoose = onChooseMnemonic,
+                                                customs = customMnemonics,
+                                            )
+                                        }
+                                        KanjiBadge(
+                                            kanji = card.kanji.takeIf { kanjiHintsEnabled },
+                                            reading = card.romaji,
+                                            meaning = card.meaning.orEmpty(),
+                                            kanjiUsage = card.kanjiUsage,
+                                            otherForms = card.otherKanjiForms,
+                                        )
+                                    }
                                 }
-                            }
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // Bottom section: the answer input for the current step (reading,
-            // then meaning if enabled). Extra bottom margin (vs. the 16dp top)
-            // lifts it off the physical screen edge for easier one-handed
-            // reach (device feedback, 2026-08-22) — same reasoning as
-            // MultipleChoiceRowHeight. With the keyboard up the section already
-            // sits on top of it, so the margin goes back to the card instead.
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 16.dp,
-                        bottom = if (WindowInsets.isImeVisible) 8.dp else 32.dp,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (effectiveTyping) {
-                    // Field + action share ONE row (~2/3 field, 1/3 button) — a
-                    // guess is short, so the field needn't span the row. The
-                    // keyboard stays open the WHOLE run: the field is never
-                    // read-only (which dismisses the IME and caused the
-                    // open/close churn), so after each Check it just stops
-                    // accepting input while the bottom-right key advances the
-                    // step (Check reading → Check meaning → Next).
-                    val fieldValue = if (inMeaningPhase) meaningTyped else typed
-                    fun submitTyped() {
-                        when {
-                            state.revealed -> onNext()
-                            inMeaningPhase ->
-                                if (meaningTyped.isNotBlank()) {
-                                    answerMeaning(MeaningMatch.matches(meaningTyped, card.meaning.orEmpty()))
-                                }
-                            readingOk == null ->
-                                if (typed.isNotBlank()) answerReading(RomajiMatch.matches(typed, card.romaji))
+                // Bottom section: the answer input for the current step (reading,
+                // then meaning if enabled). Extra bottom margin (vs. the 16dp top)
+                // lifts it off the physical screen edge for easier one-handed
+                // reach (device feedback, 2026-08-22) — same reasoning as
+                // MultipleChoiceRowHeight. With the keyboard up the section already
+                // sits on top of it, so the margin goes back to the card instead.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 16.dp,
+                            bottom = if (WindowInsets.isImeVisible) 8.dp else 32.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (effectiveTyping) {
+                        // Field + action share ONE row (~2/3 field, 1/3 button) — a
+                        // guess is short, so the field needn't span the row. The
+                        // keyboard stays open the WHOLE run: the field is never
+                        // read-only (which dismisses the IME and caused the
+                        // open/close churn), so after each Check it just stops
+                        // accepting input while the bottom-right key advances the
+                        // step (Check reading → Check meaning → Next).
+                        val fieldValue = if (inMeaningPhase) meaningTyped else typed
+                        fun submitTyped() {
+                            when {
+                                state.revealed -> onNext()
+                                inMeaningPhase ->
+                                    if (meaningTyped.isNotBlank()) {
+                                        answerMeaning(MeaningMatch.matches(meaningTyped, card.meaning.orEmpty()))
+                                    }
+                                readingOk == null ->
+                                    if (typed.isNotBlank()) answerReading(RomajiMatch.matches(typed, card.romaji))
+                            }
                         }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedTextField(
-                            value = fieldValue,
-                            // Locked after reveal: keystrokes are ignored so the
-                            // answer can't change, but the field keeps focus so
-                            // the keyboard stays up (no read-only dismissal).
-                            onValueChange = {
-                                if (!state.revealed) {
-                                    if (inMeaningPhase) meaningTyped = it else typed = it
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(2f)
-                                .focusRequester(focusRequester),
-                            label = { Text(if (inMeaningPhase) "Type the meaning" else "Type the romaji") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { submitTyped() }),
-                        )
-                        Button(
-                            onClick = { submitTyped() },
-                            enabled = state.revealed || fieldValue.isNotBlank(),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(56.dp),
-                            // A third of a 360dp row minus the default 24dp
-                            // padding cut "Check" to "Chec" at font 2.0.
-                            contentPadding = PaddingValues(horizontal = 12.dp),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            AutoShrinkText(
-                                text = if (state.revealed) "Next" else "Check",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                minFontSize = 10.dp.toNonScalingSp(),
+                            OutlinedTextField(
+                                value = fieldValue,
+                                // Locked after reveal: keystrokes are ignored so the
+                                // answer can't change, but the field keeps focus so
+                                // the keyboard stays up (no read-only dismissal).
+                                onValueChange = {
+                                    if (!state.revealed) {
+                                        if (inMeaningPhase) meaningTyped = it else typed = it
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(2f)
+                                    .focusRequester(focusRequester),
+                                label = { Text(if (inMeaningPhase) "Type the meaning" else "Type the romaji") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { submitTyped() }),
+                            )
+                            Button(
+                                onClick = { submitTyped() },
+                                enabled = state.revealed || fieldValue.isNotBlank(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(56.dp),
+                                // A third of a 360dp row minus the default 24dp
+                                // padding cut "Check" to "Chec" at font 2.0.
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                            ) {
+                                AutoShrinkText(
+                                    text = if (state.revealed) "Next" else "Check",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    minFontSize = 10.dp.toNonScalingSp(),
+                                )
+                            }
+                        }
+                    } else {
+                        // Multiple choice: tap the reading, then (if testing meaning)
+                        // tap the meaning, then Next advances. Two pills per row so
+                        // each one has room for a larger label. Every row is a FIXED
+                        // height so this bottom section is the same height whether it
+                        // shows the answer grid or just Next — which keeps the CARD
+                        // above a constant height, so the glyph never resizes/jumps on
+                        // reveal (the card's fixed glyph/reveal split depends on this
+                        // constant height). The reveal state reserves the spent option
+                        // rows as blank space (not disabled pills — those read as
+                        // broken buttons), where a miss names the option picked.
+                        //
+                        // ⚠️ Do NOT collapse the reveal state to Next-only: that
+                        // shrinks the bottom, grows the card, and makes the glyph jump.
+                        when {
+                            state.revealed -> {
+                                val slots = if (needMeaning) meaningOptions else readingOptions
+                                MultipleChoiceNextButton(text = "Next", onClick = onNext)
+                                SpentOptionRows(
+                                    optionCount = slots.size,
+                                    misses = listOfNotNull(
+                                        pickedReading?.takeIf { readingOk == false }
+                                            ?.let { MissedChoice(it, readingAnswer) },
+                                        pickedMeaning?.takeIf { meaningOk == false }
+                                            ?.let { MissedChoice(it, card.meaning.orEmpty()) },
+                                    ),
+                                )
+                            }
+                            inMeaningPhase -> MultipleChoiceOptionsGrid(
+                                options = meaningOptions,
+                                onSelect = { option ->
+                                    pickedMeaning = option
+                                    answerMeaning(option == card.meaning)
+                                },
+                            )
+                            else -> MultipleChoiceOptionsGrid(
+                                options = readingOptions,
+                                onSelect = { option ->
+                                    pickedReading = option
+                                    answerReading(option == readingAnswer)
+                                },
                             )
                         }
-                    }
-                } else {
-                    // Multiple choice: tap the reading, then (if testing meaning)
-                    // tap the meaning, then Next advances. Two pills per row so
-                    // each one has room for a larger label. Every row is a FIXED
-                    // height so this bottom section is the same height whether it
-                    // shows the answer grid or just Next — which keeps the CARD
-                    // above a constant height, so the glyph never resizes/jumps on
-                    // reveal (the card's fixed glyph/reveal split depends on this
-                    // constant height). The reveal state reserves the spent option
-                    // rows as blank space (not disabled pills — those read as
-                    // broken buttons), where a miss names the option picked.
-                    //
-                    // ⚠️ Do NOT collapse the reveal state to Next-only: that
-                    // shrinks the bottom, grows the card, and makes the glyph jump.
-                    when {
-                        state.revealed -> {
-                            val slots = if (needMeaning) meaningOptions else readingOptions
-                            MultipleChoiceNextButton(text = "Next", onClick = onNext)
-                            SpentOptionRows(
-                                optionCount = slots.size,
-                                misses = listOfNotNull(
-                                    pickedReading?.takeIf { readingOk == false }
-                                        ?.let { MissedChoice(it, readingAnswer) },
-                                    pickedMeaning?.takeIf { meaningOk == false }
-                                        ?.let { MissedChoice(it, card.meaning.orEmpty()) },
-                                ),
-                            )
-                        }
-                        inMeaningPhase -> MultipleChoiceOptionsGrid(
-                            options = meaningOptions,
-                            onSelect = { option ->
-                                pickedMeaning = option
-                                answerMeaning(option == card.meaning)
-                            },
-                        )
-                        else -> MultipleChoiceOptionsGrid(
-                            options = readingOptions,
-                            onSelect = { option ->
-                                pickedReading = option
-                                answerReading(option == readingAnswer)
-                            },
-                        )
                     }
                 }
             }

@@ -74,6 +74,7 @@ import com.hive.hiragana.presentation.components.WordCoachingMinHeight
 import com.hive.hiragana.presentation.components.WordScoreChips
 import com.hive.hiragana.presentation.components.rememberWordChipStripHeight
 import com.hive.hiragana.presentation.theme.LocalKanaColors
+import com.hive.hiragana.presentation.viewmodels.MatchFeedback
 import com.hive.hiragana.presentation.viewmodels.PracticeUiState
 import com.hive.hiragana.presentation.viewmodels.PracticeViewModel
 
@@ -188,6 +189,18 @@ fun PracticeScreen(
     }
     LaunchedEffect(answerGlyph) {
         if (answerGlyph != null) viewModel.speakTts(answerGlyph)
+    }
+
+    // The matching board reacts to the tap itself, not to state: a recreated
+    // Activity must not repeat the haptic, the announcement or the read-aloud,
+    // and two matches can come close together.
+    fun onMatchTried(feedback: MatchFeedback?) {
+        if (feedback == null) return
+        if (feedback.kana != null) view.confirmHaptic() else view.rejectHaptic()
+        view.announceForAccessibility(feedback.text)
+        if (feedback.kana != null && uiState.readingAutoSpeakEnabled &&
+            uiState.ttsStatus == VoiceStatus.READY
+        ) viewModel.speakTts(feedback.kana)
     }
 
     // Start from a blank sheet on every advance — each review, each
@@ -316,18 +329,7 @@ fun PracticeScreen(
                     characterForm = CharacterForm.HANDWRITTEN,
                     glyphStrokesFor = uiState::ghostStrokesFor,
                     onReadingResult = viewModel::readingResult,
-                    // Reacting to the tap itself, not to state: a recreated
-                    // Activity must not repeat the haptic, the announcement or
-                    // the read-aloud, and two matches can come close together.
-                    onMatchTap = { side, slot ->
-                        viewModel.matchTap(side, slot)?.let { feedback ->
-                            if (feedback.kana != null) view.confirmHaptic() else view.rejectHaptic()
-                            view.announceForAccessibility(feedback.text)
-                            if (feedback.kana != null && uiState.readingAutoSpeakEnabled &&
-                                uiState.ttsStatus == VoiceStatus.READY
-                            ) viewModel.speakTts(feedback.kana)
-                        }
-                    },
+                    onMatchTap = { side, slot -> onMatchTried(viewModel.matchTap(side, slot)) },
                     onSetAnswerStyle = viewModel::setReadingAnswerStyle,
                     onSetReadingDirection = viewModel::setReadingDirection,
                     distractorPool = quiz.options.glyphs,
@@ -354,6 +356,8 @@ fun PracticeScreen(
                     state = uiState.readingFlashcard ?: return@Surface,
                     onReveal = viewModel::flashcardReveal,
                     onNext = viewModel::flashcardNext,
+                    onSetAnswerStyle = viewModel::setFlashcardAnswerStyle,
+                    onMatchTap = { side, slot -> onMatchTried(viewModel.flashcardMatchTap(side, slot)) },
                     onClose = viewModel::closeReadingFlashcards,
                     onSpeak = viewModel::speakTts,
                     ttsStatus = uiState.ttsStatus,

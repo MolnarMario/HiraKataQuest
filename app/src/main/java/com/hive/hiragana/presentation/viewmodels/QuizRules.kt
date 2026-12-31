@@ -19,7 +19,7 @@ enum class QuizStage { SETUP, RUNNING, SUMMARY }
 /** Which track a quiz belongs to — Writing (handwriting) or Reading (recall). */
 enum class QuizKind { WRITING, READING }
 
-/** How the learner answers a READING quiz: item by item, or pairs on a [MatchBoard]. */
+/** How the learner answers a READING quiz or flashcards: item by item, or pairs on a [MatchBoard]. */
 enum class ReadingAnswerStyle { CHOICE, TYPE, MATCH }
 
 /**
@@ -72,23 +72,32 @@ internal fun suggestedTimeLimit(items: Int, secondsPerItem: Int): Int {
  */
 enum class ReadingDirection { KANA_TO_ROMAJI, ROMAJI_TO_KANA }
 
-/** One reading flashcard: the printed glyph/word on the front, reading + meaning on the back. */
+/**
+ * One reading flashcard: the printed glyph/word on the front, reading + meaning
+ * on the back. It is a [QuizItem] so practice can share the matching board.
+ */
 data class ReadingCard(
     val glyph: String,
     val romaji: String,
     val meaning: String?,
     // The word's kanji spelling, for informative-only reveal; null for
     // single characters and kana-only words.
-    val kanji: String? = null,
+    override val kanji: String? = null,
     // How often that kanji form is seen (colored tag); null when no kanji.
-    val kanjiUsage: KanjiUsage? = null,
+    override val kanjiUsage: KanjiUsage? = null,
     // Other kanji sharing this reading (homophones); empty for most words.
-    val otherKanjiForms: List<KanjiForm> = emptyList(),
-)
+    override val otherKanjiForms: List<KanjiForm> = emptyList(),
+) : QuizItem {
+    override val key: String get() = glyph
+    override val prompt: String get() = romaji
+    override val answer: String get() = glyph
+    override val glyphs: List<String> get() = KanaUnits.split(glyph)
+    override val subtitle: String? get() = meaning
+}
 
 /**
  * Reading-track flashcard study state: a flip through the scoped deck/words.
- * Answers (a multiple-choice tap or typed romaji) are checked on the card but
+ * Answers (a tapped option, typed romaji or a matched pair) are checked but
  * NOT recorded — pure study, so it does not feed the reading quiz percentages.
  * Transient (like [QuizState]); not carried across rebuilds.
  */
@@ -111,6 +120,10 @@ data class ReadingFlashcardState(
     // rewarded. See [StreakEncouragement].
     val streak: Int = 0,
     val streakMessage: String? = null,
+    val answerStyle: ReadingAnswerStyle = ReadingAnswerStyle.CHOICE,
+    // The board, with one MatchQuiz per pass through the deck. Set exactly
+    // while [answerStyle] is MATCH, which has no current card.
+    val match: MatchQuiz? = null,
 ) {
     val current: ReadingCard? get() = cards.getOrNull(index)
 }
@@ -307,7 +320,7 @@ data class QuizState(
     val isLast: Boolean get() = index >= items.size - 1
 }
 
-// --- Match: the reading quiz on the two-column board.
+// --- Match: the two-column board, shared by the reading quiz and flashcard practice.
 
 /** With meanings, words are matched in groups of up to this many. */
 private const val MATCH_GROUP_MAX = 10
@@ -318,8 +331,9 @@ data class MatchRound(val items: List<QuizItem>, val meaning: Boolean)
 /** What the latest try says above the board. [kana] is what a right pair spells, null after a wrong one. */
 data class MatchFeedback(val text: String, val kana: String? = null)
 
-/** The [rounds] of a Match quiz and the [board] of the current one. */
+/** The [rounds] of a Match quiz, or of one pass in practice, and the [board] of the current one. */
 data class MatchQuiz(
+    val runId: Long,
     val rounds: List<MatchRound>,
     val board: MatchBoard,
     val roundIndex: Int = 0,
@@ -330,6 +344,8 @@ data class MatchQuiz(
 ) {
     val round: MatchRound get() = rounds[roundIndex]
     val isLastRound: Boolean get() = roundIndex == rounds.lastIndex
+
+    internal fun clearWrong(event: MatchEvent.Wrong) = copy(board = board.clearWrong(event))
 
     // A word with a meaning counts as two pairs.
     val matchedPairs: Int get() = rounds.take(roundIndex).sumOf { it.items.size } + board.matchedCount
@@ -350,15 +366,17 @@ internal fun matchRounds(items: List<QuizItem>, withMeanings: Boolean): List<Mat
     }
 }
 
-private fun QuizState.withMatchBoard(): QuizState {
-    if (kind != QuizKind.READING || readingAnswerStyle != ReadingAnswerStyle.MATCH) return this
-    val rounds = matchRounds(items, withMeanings = readingTestMeaning && items.all { it.subtitle != null })
-    return copy(match = MatchQuiz(rounds, matchBoard(rounds.first())))
-}
+/** A board for the round at [roundIndex]. [runId] must be new, so nothing waiting for an older board touches it. */
+private fun startMatch(
+    runId: Long,
+    rounds: List<MatchRound>,
+    pools: AnswerPools,
+    reverse: Boolean,
+    roundIndex: Int = 0,
+) = MatchQuiz(runId, rounds, matchBoard(rounds[roundIndex], pools, reverse), roundIndex)
 
-/** The kana stand on the left, or the readings in a Romaji to kana quiz, also in the meaning round. */
-private fun QuizState.matchBoard(round: MatchRound): MatchBoard {
-    val reverse = readingDirection == ReadingDirection.ROMAJI_TO_KANA
+/** The kana stand on the left, or with [reverse] the readings, also in the meaning round. */
+private fun matchBoard(round: MatchRound, pools: AnswerPools, reverse: Boolean): MatchBoard {
     val pairs = round.items.map { item ->
         val (prompt, answer) =
             if (reverse) item.recallPrompt to item.answer else item.answer to item.recallPrompt
@@ -367,12 +385,51 @@ private fun QuizState.matchBoard(round: MatchRound): MatchBoard {
     // The pools hold plain readings, so "wi" could stand next to "wi · combination".
     val ownReadings = round.items.flatMapTo(mutableSetOf()) { listOf(it.prompt, it.recallPrompt) }
     val pool = when {
-        round.meaning -> options.meanings
-        reverse -> options.glyphs
-        else -> options.readings
+        round.meaning -> pools.meanings
+        reverse -> pools.glyphs
+        else -> pools.readings
     }
     return MatchBoard.create(pairs, pool.filter { it !in ownReadings }, Random.Default)
 }
+
+private data class MatchTap(val match: MatchQuiz, val streak: Int, val event: MatchEvent)
+
+/** One tap on the board, with the line above it and the new [streak]. Scoring is up to the caller. */
+private fun MatchQuiz.tap(side: MatchSide, slot: Int, streak: Int, now: Long): MatchTap {
+    val (board, event) = board.tap(side, slot)
+    val tapped = copy(board = board)
+    return when (event) {
+        is MatchEvent.Wrong ->
+            MatchTap(tapped.copy(feedback = MatchFeedback("Not a match, try again")), streak = 0, event)
+        is MatchEvent.Matched -> {
+            val clean = if (event.missedBefore) streak else streak + 1
+            val text = if (event.missedBefore) "Matched!"
+            else StreakEncouragement.messageFor(clean, correct = true, previous = feedback?.text)
+            val kana = round.items.first { it.key == event.key }.answer
+            MatchTap(
+                tapped.copy(feedback = MatchFeedback(text, kana), freeSince = freeSince ?: now),
+                clean,
+                event,
+            )
+        }
+        else -> MatchTap(tapped, streak, event)
+    }
+}
+
+/** What follows the latest matches: new tiles or the next round, or null after the last one. */
+private fun MatchQuiz.next(pools: AnswerPools, reverse: Boolean): MatchQuiz? = when {
+    !board.isFinished -> copy(board = board.refill(Random.Default), freeSince = null)
+    isLastRound -> null
+    else -> startMatch(runId, rounds, pools, reverse, roundIndex + 1)
+}
+
+private fun QuizState.withMatchBoard(): QuizState {
+    if (kind != QuizKind.READING || readingAnswerStyle != ReadingAnswerStyle.MATCH) return this
+    val rounds = matchRounds(items, withMeanings = readingTestMeaning && items.all { it.subtitle != null })
+    return copy(match = startMatch(runId, rounds, options, matchReverse))
+}
+
+private val QuizState.matchReverse get() = readingDirection == ReadingDirection.ROMAJI_TO_KANA
 
 /**
  * One tap on the matching board, or null without one. An item is wrong from
@@ -380,52 +437,118 @@ private fun QuizState.matchBoard(round: MatchRound): MatchBoard {
  * its first entry in [QuizState.results] is final. The last pair stops the clock.
  */
 internal fun QuizState.tapMatch(side: MatchSide, slot: Int): Pair<QuizState, MatchEvent>? {
-    val match = match ?: return null
-    val (board, event) = match.board.tap(side, slot)
-    val tapped = when (event) {
-        is MatchEvent.Wrong -> copy(
-            match = match.copy(board = board, feedback = MatchFeedback("Not a match, try again")),
+    val (match, streak, event) = (match ?: return null).tap(side, slot, streak, elapsedTime())
+    val tapped = copy(match = match, streak = streak)
+    val scored = when (event) {
+        is MatchEvent.Wrong -> tapped.copy(
             results = results + (event.key to 0),
             submittedKeys = submittedKeys + event.key,
-            streak = 0,
         )
         is MatchEvent.Matched -> {
-            val clean = if (event.missedBefore) streak else streak + 1
-            val text = if (event.missedBefore) "Matched!"
-            else StreakEncouragement.messageFor(clean, correct = true, previous = match.feedback?.text)
-            val next = match.copy(
-                board = board,
-                feedback = MatchFeedback(text, kana = items.first { it.key == event.key }.answer),
-                freeSince = match.freeSince ?: elapsedTime(),
-            )
             // With meanings, a word is only done in its second round.
             val done = (match.round.meaning || match.rounds.size == 1) && event.key !in results
-            val matched = copy(
-                match = next,
+            val matched = tapped.copy(
                 results = if (done) results + (event.key to 100) else results,
                 submittedKeys = if (done) submittedKeys + event.key else submittedKeys,
-                streak = clean,
             )
-            if (!board.isFinished || !match.isLastRound) matched
+            if (!match.board.isFinished || !match.isLastRound) matched
             else matched.stopCountdown().copy(elapsedMillis = startedAtMillis?.let { elapsedTime() - it })
         }
-        else -> copy(match = match.copy(board = board))
+        else -> tapped
     }
-    return tapped to event
+    return scored to event
 }
 
-/** What follows the latest matches: new tiles, the next round, or the summary after the last one. */
+/** What follows the latest matches; after the last round that is the summary. */
 internal fun QuizState.continueMatch(): QuizState {
-    val match = match ?: return this
+    val next = (match ?: return this).next(options, matchReverse)
+    return if (next != null) copy(match = next) else copy(stage = QuizStage.SUMMARY)
+}
+
+// --- Match in flashcard practice: endless passes through the deck, never scored.
+
+/**
+ * Puts up a board for one pass over [order]. It starts with the group that
+ * holds the card [from]; the groups before it count as matched already.
+ */
+private fun ReadingFlashcardState.matchPass(
+    runId: Long,
+    order: List<QuizItem>,
+    testMeaning: Boolean,
+    from: String = order.first().key,
+): ReadingFlashcardState {
+    val groups = matchRounds(order, withMeanings = true)
+    val group = groups.indexOfFirst { round -> round.items.any { it.key == from } }
+    if (testMeaning && order.all { it.subtitle != null }) {
+        return copy(match = startMatch(runId, groups, options, reverse = false, group))
+    }
+    // Without meanings the rest of the pass is one round, however long.
+    val done = groups.take(group).filterNot { it.meaning }.flatMap { it.items }
+    val rounds = listOf(done, order.drop(done.size)).filter { it.isNotEmpty() }
+        .map { MatchRound(it, meaning = false) }
+    return copy(match = startMatch(runId, rounds, options, reverse = false, rounds.lastIndex))
+}
+
+/** All the cards of this pass, in its order. */
+private val MatchQuiz.pass: List<QuizItem> get() = rounds.filterNot { it.meaning }.flatMap { it.items }
+
+/** The first card of the pass that is not fully matched; null when the pass is done. */
+private fun MatchQuiz.firstOpenKey(): String? {
+    // Every card of the group still has its meaning to go.
+    if (!round.meaning && rounds.getOrNull(roundIndex + 1)?.meaning == true) return round.items.first().key
+    val open = round.items.firstOrNull { board.isOpen(it.key) }
+    return (open ?: rounds.getOrNull(roundIndex + 1)?.items?.first())?.key
+}
+
+/**
+ * Changes how the cards are answered. Match starts a pass at the current card;
+ * leaving it goes to the first card not fully matched. Both need a new
+ * [ReadingFlashcardState.serial], so no old answer shows up on a card.
+ */
+internal fun ReadingFlashcardState.withAnswerStyle(
+    style: ReadingAnswerStyle,
+    runId: Long,
+    testMeaning: Boolean,
+): ReadingFlashcardState {
+    val match = match
     return when {
-        !match.board.isFinished ->
-            copy(match = match.copy(board = match.board.refill(Random.Default), freeSince = null))
-        match.isLastRound -> copy(stage = QuizStage.SUMMARY)
+        style == answerStyle -> this
+        style == ReadingAnswerStyle.MATCH ->
+            copy(answerStyle = style, revealed = false, serial = serial + 1)
+                .matchPass(runId, cards.drop(index) + cards.take(index), testMeaning)
+        match == null -> copy(answerStyle = style)
         else -> {
-            val next = match.roundIndex + 1
-            copy(match = MatchQuiz(match.rounds, matchBoard(match.rounds[next]), next))
+            val key = match.firstOpenKey() ?: match.pass.first().key
+            copy(
+                answerStyle = style,
+                match = null,
+                index = cards.indexOfFirst { it.key == key },
+                serial = serial + 1,
+            )
         }
     }
+}
+
+/** "Test meaning" changed: the current group starts over, and the groups before it stay matched. */
+internal fun ReadingFlashcardState.restartMatchGroup(runId: Long, testMeaning: Boolean): ReadingFlashcardState {
+    val match = match ?: return this
+    val open = match.firstOpenKey() ?: return matchPass(runId, cards.shuffled(), testMeaning)
+    return matchPass(runId, match.pass, testMeaning, from = open)
+}
+
+internal fun ReadingFlashcardState.tapMatch(
+    side: MatchSide,
+    slot: Int,
+    now: Long,
+): Pair<ReadingFlashcardState, MatchEvent>? {
+    val (match, streak, event) = (match ?: return null).tap(side, slot, streak, now)
+    return copy(match = match, streak = streak) to event
+}
+
+/** What follows the latest matches; after the last round that is a new, shuffled pass. */
+internal fun ReadingFlashcardState.continueMatch(runId: Long, testMeaning: Boolean): ReadingFlashcardState {
+    val next = (match ?: return this).next(options, reverse = false)
+    return if (next != null) copy(match = next) else matchPass(runId, cards.shuffled(), testMeaning)
 }
 
 /** Preserve the actual reading for typed answers and add cues only to recall prompts. */

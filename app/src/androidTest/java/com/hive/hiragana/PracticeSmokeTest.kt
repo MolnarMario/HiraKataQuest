@@ -154,6 +154,55 @@ class PracticeSmokeTest {
     }
 
     @Test
+    fun matchingPracticeGoesRoundAndReturnsToTheCard() {
+        ui.runOnIdle {
+            vm.setAppMode(AppMode.READING)
+            vm.setActiveScript(Script.HIRAGANA)
+            vm.setReadingMeaningPractice(false)
+            vm.savePracticeSet("Match cards", PracticeSetType.WORDS, Script.HIRAGANA, listOf("あか", "ねこ", "みせ"))
+        }
+        ui.waitUntil(10_000) { vm.uiState.value.practiceSets.any { it.name == "Match cards" } }
+        val before = vm.uiState.value.readingStats
+        ui.runOnIdle {
+            vm.openReadingFlashcardsForSet(vm.uiState.value.practiceSets.first { it.name == "Match cards" }.id)
+        }
+        ui.onNodeWithText("Choose").assertIsSelected()
+        ui.onNodeWithText("Match").performClick()
+        ui.onNodeWithText("Match 0 of 3").assertIsDisplayed()
+        ui.onNodeWithText("Match each word to its reading").assertIsDisplayed()
+
+        fun board() = vm.uiState.value.readingFlashcard!!.match!!.board
+        fun tap(side: MatchSide, text: String) = ui
+            .onNodeWithTag(matchTileTag(side, board().tiles(side).indexOfFirst { it.text == text }))
+            .performClick()
+        val readings = vm.uiState.value.readingFlashcard!!.cards.associate { it.glyph to it.romaji }
+        tap(MatchSide.LEFT, "ねこ")
+        tap(MatchSide.RIGHT, readings.getValue("あか"))
+        ui.onNodeWithText("Not a match, try again").assertIsDisplayed()
+        ui.waitUntil(5_000) { board().left.none { it.state == MatchTileState.WRONG } }
+        for ((kana, reading) in readings) {
+            tap(MatchSide.LEFT, kana)
+            tap(MatchSide.RIGHT, reading)
+        }
+        // The next pass begins by itself.
+        ui.waitUntil(5_000) { board().matchedCount == 0 }
+        ui.onNodeWithText("Match 0 of 3").assertIsDisplayed()
+        tap(MatchSide.LEFT, "あか")
+        ui.activityRule.scenario.recreate()
+        ui.runOnIdle { assertEquals(1, board().left.count { it.state == MatchTileState.SELECTED }) }
+        ui.onNode(hasClickAction() and isToggleable()).performClick()
+        ui.onNodeWithText("Match 0 of 6").assertIsDisplayed()
+
+        ui.onNodeWithText("Choose").performClick()
+        ui.onNodeWithText("Card ", substring = true).assertIsDisplayed()
+        ui.runOnIdle {
+            assertNull(vm.uiState.value.readingFlashcard!!.match)
+            assertEquals(before, vm.uiState.value.readingStats)
+            vm.setReadingMeaningPractice(false)
+        }
+    }
+
+    @Test
     fun submitLocksInkAndShowsSummary() {
         ui.runOnIdle {
             vm.setAppMode(AppMode.WRITING)
