@@ -40,7 +40,7 @@ class MatchBoardViewTest {
         MatchPair("2", "あの", "that over there (before noun)"),
         MatchPair("3", "いる", "to exist (people/animals)"),
         MatchPair("4", "みせ", "shop"),
-        MatchPair("5", "きって", "stamp"),
+        MatchPair("5", "しゅくだい", "homework"),
         MatchPair("6", "ねこ", "cat"),
     )
 
@@ -121,7 +121,7 @@ class MatchBoardViewTest {
                 node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 val layout = layouts.single()
                 assertFalse("$text overflows at $scale", layout.hasVisualOverflow)
-                assertTrue(layout.lineCount <= 2)
+                assertTrue(layout.lineCount <= if (text == "しゅくだい") 1 else 2)
                 assertFalse((0 until layout.lineCount).any(layout::isLineEllipsized))
                 assertEquals(text.length, layout.getLineEnd(layout.lineCount - 1))
             }

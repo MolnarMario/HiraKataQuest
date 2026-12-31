@@ -54,6 +54,8 @@ import com.hive.hiragana.domain.matching.MatchBoard
 import com.hive.hiragana.domain.matching.MatchSide
 import com.hive.hiragana.domain.matching.MatchTile
 import com.hive.hiragana.domain.matching.MatchTileState
+import com.hive.hiragana.domain.model.KanaUnits
+import com.hive.hiragana.drawing.canvas.ONE_LINE_MAX
 import com.hive.hiragana.presentation.theme.LocalKanaColors
 import com.hive.hiragana.presentation.theme.correctColor
 
@@ -210,7 +212,8 @@ private fun MatchTileView(
             minFontSize = 6.sp,
             color = content,
             textAlign = TextAlign.Center,
-            maxLines = 2,
+            // Short kana words stay on one line, like everywhere in the app.
+            maxLines = if (kind == MatchTextKind.KANA && KanaUnits.split(tile.text).size <= ONE_LINE_MAX) 1 else 2,
         )
         if (matched || wrong) {
             Icon(
