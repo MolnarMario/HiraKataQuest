@@ -76,6 +76,32 @@ class PracticeSmokeTest {
     }
 
     @Test
+    fun countdownFromTheSetupCardSurvivesRecreationAndEndsTheQuiz() {
+        ui.runOnIdle {
+            vm.setAppMode(AppMode.READING)
+            vm.openQuiz(kind = QuizKind.READING)
+        }
+        ui.onNodeWithContentDescription("Fewer items").performScrollTo().performClick()
+        ui.onNodeWithText("Countdown").performScrollTo().performClick()
+        // 4 items x 5 seconds, rounded up; then one step down.
+        ui.onNodeWithText("0:30").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("Less time").performScrollTo().performClick()
+        ui.onNodeWithText("0:15").assertExists()
+        ui.onNodeWithText("Start quiz").performClick()
+        ui.runOnIdle { vm.readingResult(true) }
+        ui.activityRule.scenario.recreate()
+        ui.runOnIdle {
+            val quiz = vm.uiState.value.quiz!!
+            assertEquals(QuizStage.RUNNING, quiz.stage)
+            assertNotNull(quiz.countdownSince)
+        }
+        ui.waitUntil(20_000) { vm.uiState.value.quiz!!.timedOut }
+        ui.onNodeWithText("Time's up").assertIsDisplayed()
+        ui.onNodeWithText("1 correct · 0 wrong · 3 not reached").assertIsDisplayed()
+        ui.onNodeWithText("Time limit 0:15").assertIsDisplayed()
+    }
+
+    @Test
     fun submitLocksInkAndShowsSummary() {
         ui.runOnIdle {
             vm.setAppMode(AppMode.WRITING)

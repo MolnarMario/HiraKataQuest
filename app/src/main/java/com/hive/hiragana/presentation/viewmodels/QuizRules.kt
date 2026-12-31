@@ -17,6 +17,41 @@ enum class QuizKind { WRITING, READING }
 enum class ReadingAnswerStyle { CHOICE, TYPE }
 
 /**
+ * The clock a quiz runs against, picked on the setup card. [STOPWATCH] counts
+ * up and only reports the total; [COUNTDOWN] ends the quiz at zero.
+ */
+enum class QuizTimerMode { OFF, STOPWATCH, COUNTDOWN }
+
+/** Shortest and longest countdown, in seconds. */
+internal const val MIN_TIME_LIMIT = 15
+internal const val MAX_TIME_LIMIT = 60 * 60
+
+/** How much time is left when the countdown turns red and warns the learner. */
+internal const val LAST_SECONDS_MILLIS = 10_000L
+
+/** −/+ move by [TIME_STEP] up to here and by a whole minute above it. */
+private const val FINE_STEP_LIMIT = 5 * 60
+private const val TIME_STEP = 15
+
+/** The next time limit after one tap on − or +, kept inside the allowed range. */
+internal fun stepTimeLimit(seconds: Int, up: Boolean): Int {
+    val next = when {
+        up && seconds < FINE_STEP_LIMIT -> seconds + TIME_STEP
+        up -> seconds + 60
+        seconds <= FINE_STEP_LIMIT -> seconds - TIME_STEP
+        // A minute less, but never past the point where the steps get finer.
+        else -> maxOf(seconds - 60, FINE_STEP_LIMIT)
+    }
+    return next.coerceIn(MIN_TIME_LIMIT, MAX_TIME_LIMIT)
+}
+
+/** The suggested countdown: [items] times [secondsPerItem], rounded up to 15 seconds. */
+internal fun suggestedTimeLimit(items: Int, secondsPerItem: Int): Int {
+    val steps = (items * secondsPerItem + TIME_STEP - 1) / TIME_STEP
+    return (steps * TIME_STEP).coerceIn(MIN_TIME_LIMIT, MAX_TIME_LIMIT)
+}
+
+/**
  * Which way round a READING quiz asks its items.
  *
  * [KANA_TO_ROMAJI] is recognition (the original behaviour): the printed glyph or
@@ -171,26 +206,94 @@ data class QuizState(
     // answer (null before the first answer). See [StreakEncouragement].
     val streak: Int = 0,
     val streakMessage: String? = null,
-    // Optional total stopwatch (a per-run setup toggle, both quiz kinds).
-    // [startedAtMillis] is captured (from the injected clock) when the quiz
-    // enters RUNNING; [elapsedMillis] is frozen when it reaches SUMMARY (the
-    // total the summary shows). Both null when the timer is off.
-    val timerEnabled: Boolean = false,
+    // The clock (a per-run setup choice, both quiz kinds). Every time below
+    // comes from the injected [elapsedTime].
+    val timerMode: QuizTimerMode = QuizTimerMode.OFF,
+    // Stopwatch: [startedAtMillis] is captured when the quiz enters RUNNING and
+    // [elapsedMillis] is frozen when it reaches SUMMARY. Null in other modes.
     val startedAtMillis: Long? = null,
     val elapsedMillis: Long? = null,
+    // Countdown: the time the learner set, or null to follow the suggestion.
+    val userTimeLimitSeconds: Int? = null,
+    // The source holds words, so "Also test meaning" applies.
+    val wordSource: Boolean = false,
+    // The time left as of [countdownSince], or right now while that is null:
+    // paused in the background ([countdownPaused]) or stopped for good.
+    val remainingMillis: Long? = null,
+    val countdownSince: Long? = null,
+    val countdownPaused: Boolean = false,
+    // The final stretch ([LAST_SECONDS_MILLIS]) has begun. Set by the ViewModel,
+    // because the screen's own copy of this state goes stale in the background.
+    val lastSeconds: Boolean = false,
+    // The countdown reached zero, which is what opened the summary.
+    val timedOut: Boolean = false,
+    // Items the learner chose to pass over. After a timeout this tells
+    // "Skipped" from "Not reached".
+    val skippedKeys: Set<String> = emptySet(),
 ) {
     val current: QuizItem? get() = items.getOrNull(index)
+
+    private val secondsPerItem: Int
+        get() = if (kind == QuizKind.WRITING) {
+            20
+        } else {
+            val answer = when (readingAnswerStyle) {
+                ReadingAnswerStyle.CHOICE -> 5
+                ReadingAnswerStyle.TYPE -> 8
+            }
+            answer + if (wordSource && readingTestMeaning) 5 else 0
+        }
+
+    /** The countdown's length: the learner's own time, else the suggestion for this many items. */
+    val timeLimitSeconds: Int
+        get() = userTimeLimitSeconds ?: suggestedTimeLimit(
+            items = if (stage == QuizStage.SETUP) requestedCount else items.size,
+            secondsPerItem = secondsPerItem,
+        )
+
+    /** Countdown time left now, never below zero; null without a countdown. */
+    fun timeLeftMillis(): Long? = remainingMillis?.let { left ->
+        (left - (countdownSince?.let { elapsedTime() - it } ?: 0L)).coerceAtLeast(0L)
+    }
+
+    /** The countdown is running and has reached zero. */
+    fun isTimeUp() = stage == QuizStage.RUNNING && countdownSince != null && timeLeftMillis() == 0L
+
+    fun startCountdown() =
+        if (remainingMillis == null) this
+        else copy(countdownSince = elapsedTime(), countdownPaused = false)
+
+    fun stopCountdown(paused: Boolean = false) =
+        if (countdownSince == null) this
+        else copy(remainingMillis = timeLeftMillis(), countdownSince = null, countdownPaused = paused)
+
+    /** Every item is answered, so there is nothing left to race against. */
+    val allAnswered: Boolean get() = items.all { it.key in submittedKeys }
+
+    /** Stops the countdown once the last item is answered, so reading its answer costs no time. */
+    fun stopCountdownIfDone() = if (isLast || allAnswered) stopCountdown() else this
+
+    /** The countdown ran out before the learner answered or skipped this item. */
+    fun notReached(key: String) = timedOut && key !in submittedKeys && key !in skippedKeys
 
     fun needsRetake(key: String, threshold: Int) =
         key in incomplete || (results[key]?.let { it < threshold } == true)
 
-    fun begin(items: List<QuizItem>, pools: AnswerPools = options) = copy(
-        stage = QuizStage.RUNNING, runId = runId + 1, items = items, options = pools,
-        index = 0, revealed = false, submitted = false, results = emptyMap(),
-        submittedKeys = emptySet(), pending = emptyMap(), incomplete = emptySet(),
-        startedAtMillis = if (timerEnabled) elapsedTime() else null, elapsedMillis = null,
-        streak = 0, streakMessage = null,
-    )
+    /** [runId] must be new for every run, so nothing left over from an old one can touch it. */
+    fun begin(runId: Long, items: List<QuizItem>, pools: AnswerPools = options): QuizState {
+        val run = copy(
+            stage = QuizStage.RUNNING, runId = runId, items = items, options = pools,
+            index = 0, revealed = false, submitted = false, results = emptyMap(),
+            submittedKeys = emptySet(), skippedKeys = emptySet(),
+            pending = emptyMap(), incomplete = emptySet(),
+            startedAtMillis = if (timerMode == QuizTimerMode.STOPWATCH) elapsedTime() else null,
+            elapsedMillis = null, remainingMillis = null, countdownSince = null,
+            countdownPaused = false, lastSeconds = false, timedOut = false,
+            streak = 0, streakMessage = null,
+        )
+        if (timerMode != QuizTimerMode.COUNTDOWN) return run
+        return run.copy(remainingMillis = run.timeLimitSeconds * 1000L).startCountdown()
+    }
 
     val isLast: Boolean get() = index >= items.size - 1
 }
