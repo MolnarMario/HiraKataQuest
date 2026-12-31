@@ -2107,7 +2107,8 @@ class PracticeViewModelTest {
         while (vm.quiz.stage == QuizStage.RUNNING) {
             val round = vm.match.roundIndex
             prompts.getOrPut(round) { mutableSetOf() } += vm.match.board.left.open().map { it.text }
-            if (round > 0) assertTrue(reading.recorded.size < 11)
+            // Matching a reading counts nothing yet: only the first group is done here.
+            if (round == 2) assertEquals(6, reading.recorded.size)
             val onBoard = vm.match.board.left.open().map { it.key!! }
             for ((missRound, key) in listOf(0 to missedReading, 3 to missedMeaning)) {
                 if (round == missRound && key in onBoard && vm.quiz.results[key] == null) {
