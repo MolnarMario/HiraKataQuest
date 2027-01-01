@@ -95,6 +95,12 @@ enum class SessionPhase {
     FREE,
 }
 
+/**
+ * A kana the home screen widget asked for, kept until it is shown or the learner
+ * turns it down. [askToExitQuiz] is set while "Exit quiz?" waits for an answer.
+ */
+data class KanaRequest(val glyph: String, val askToExitQuiz: Boolean = false)
+
 enum class SetSave { IDLE, SAVING, SAVED, FAILED }
 
 /**
@@ -145,6 +151,11 @@ data class PracticeUiState(
     // reopens on the Sets tab (not the browse page) underneath. Consumed by
     // LibraryScreen once acted on. Transient (not in rebuilt()).
     val pendingOpenSetsManager: Boolean = false,
+    // The widget's kana, until it is on screen (see PracticeViewModel.requestKana).
+    val kanaRequest: KanaRequest? = null,
+    // How many kana the widget opened. PracticeScreen starts its sheet afresh on
+    // each, so a dialog left open over the previous kana closes.
+    val widgetOpens: Int = 0,
     // SETTINGS (persisted via SettingsRepository)
     // Beginner mode: when on, the kana-concept ⓘ help icons + "New to kana?"
     // overview are shown; off (default) hides them for a cleaner UI. Persisted.
@@ -315,6 +326,11 @@ data class PracticeUiState(
             if (currentCharacter == null) return null
             return "character ${currentIndex + 1} of ${freeCharacters.size}"
         }
+
+    /** Whether the Library is the screen on show: no quiz or flashcards over it. */
+    val isLibraryShowing: Boolean
+        get() = quiz == null && readingFlashcard == null &&
+            (appMode == AppMode.READING || appMode == AppMode.WRITING && isLibraryOpen)
 
     /** The saved set with [setId], or null for the default (active-script) source. */
     fun practiceSet(setId: Long?): PracticeSet? =
@@ -708,6 +724,8 @@ class PracticeViewModel(
                 if (load.characters.isEmpty()) return@launch
                 // Resolve an early Home tap before seeding. Seed completion never navigates.
                 if (_uiState.value.appMode == AppMode.WRITING) enterWritingLibrary()
+                // Nothing was open yet, so there is nothing to ask about.
+                openRequestedKana()
                 if (!settingsRepository.hasSeededDefaultSets()) {
                     storage("Couldn’t prepare starter sets.") {
                         practiceSetRepository.seedDefaults(DefaultPracticeSets.build(load.characters, load.allWords))
@@ -1375,21 +1393,72 @@ class PracticeViewModel(
             // active-script subset — Next cycles within the current script.
             val deck = state.activeScriptCharacters
             if (deck.isEmpty()) return@update state
+            state.practicing(deck, deck.indexOfFirst { it.id == character.id }.coerceAtLeast(0))
+        }
+    }
+
+    /** Free practice of [characters], starting at [index] on a blank sheet. */
+    private fun PracticeUiState.practicing(characters: List<HiraganaCharacter>, index: Int) = copy(
+        isLibraryOpen = false,
+        phase = SessionPhase.FREE,
+        freeCharacters = characters,
+        freeWords = emptyList(),
+        currentIndex = index,
+        gradedCount = 0,
+        freeWord = null,
+        freeSubmitted = false,
+        lastScore = null,
+        lastScoredCharacter = null,
+        lastWordScores = null,
+        lastWordAverage = null,
+        canvasClearKey = canvasClearKey + 1,
+    )
+
+    // ---- HOME SCREEN WIDGET ---------------------------------------------
+
+    /**
+     * A tap on the widget: show [glyph] for writing. Waits for the library to
+     * load (also through a failure and Retry). A running quiz asks first. The
+     * Library answers for itself, because only it knows about an unsaved set
+     * selection. Everything else closes without asking.
+     */
+    fun requestKana(glyph: String) {
+        _uiState.update { it.copy(kanaRequest = KanaRequest(glyph)) }
+        val state = _uiState.value
+        when {
+            state.isLoading || state.errorMessage != null -> Unit
+            state.quiz?.stage == QuizStage.RUNNING ->
+                _uiState.update { it.copy(kanaRequest = KanaRequest(glyph, askToExitQuiz = true)) }
+            state.isLibraryShowing -> Unit
+            else -> openRequestedKana()
+        }
+    }
+
+    /** The learner chose to stay where they are. */
+    fun dropKanaRequest() {
+        _uiState.update { it.copy(kanaRequest = null) }
+    }
+
+    /**
+     * Opens the requested kana in Writing free practice, closing whatever was
+     * open. Next goes through the usual deck. A kana that has left the scope
+     * since the widget was drawn opens alone: never another one in its place.
+     */
+    fun openRequestedKana() {
+        val glyph = _uiState.value.kanaRequest?.glyph ?: return
+        val character = _uiState.value.deck.byGlyph[glyph] ?: return dropKanaRequest()
+        settingsRepository.setAppMode(AppMode.WRITING)
+        _uiState.update { state ->
+            val deck = state.activeScriptCharacters
+            val index = deck.indexOfFirst { it.id == character.id }
             state.copy(
-                isLibraryOpen = false,
-                phase = SessionPhase.FREE,
-                freeCharacters = deck,
-                freeWords = emptyList(),
-                currentIndex = deck.indexOfFirst { it.id == character.id }.coerceAtLeast(0),
-                gradedCount = 0,
-                freeWord = null,
-                freeSubmitted = false,
-                lastScore = null,
-                lastScoredCharacter = null,
-                lastWordScores = null,
-                lastWordAverage = null,
-                canvasClearKey = state.canvasClearKey + 1,
-            )
+                kanaRequest = null,
+                widgetOpens = state.widgetOpens + 1,
+                appMode = AppMode.WRITING,
+                quiz = null,
+                readingFlashcard = null,
+                pendingOpenSetsManager = false,
+            ).practicing(if (index >= 0) deck else listOf(character), index.coerceAtLeast(0))
         }
     }
 

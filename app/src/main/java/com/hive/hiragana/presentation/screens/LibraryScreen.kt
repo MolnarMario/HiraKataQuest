@@ -99,6 +99,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -146,6 +147,7 @@ import com.hive.hiragana.presentation.components.toNonScalingSp
 import com.hive.hiragana.presentation.theme.LocalKanaColors
 import com.hive.hiragana.presentation.theme.scoreSpectrumColor
 import com.hive.hiragana.presentation.viewmodels.SetSave
+import com.hive.hiragana.presentation.widget.KanaWidget
 import kotlin.math.roundToInt
 
 /**
@@ -376,6 +378,11 @@ fun LibraryScreen(
     onSetsSortSelected: (String) -> Unit = {},
     openSetsManagerSignal: Boolean = false,
     onConsumeOpenSetsManager: () -> Unit = {},
+    // Something outside (the home screen widget) wants to replace this screen:
+    // an unsaved set selection asks first, otherwise it goes ahead at once.
+    leaveRequested: Boolean = false,
+    onLeave: () -> Unit = {},
+    onStay: () -> Unit = {},
     // Pronunciation (device TTS) shown on each browse row/card.
     onSpeak: (String) -> Unit = {},
     ttsStatus: VoiceStatus = VoiceStatus.UNAVAILABLE,
@@ -405,6 +412,7 @@ fun LibraryScreen(
     var selectedTab by rememberSaveable { mutableIntStateOf(initialTab) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var showScopeSheet by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
 
     // ---- Practice-set editing state (overlay-local, transient) ----
     // Selection mode presents the FULL list for one tab+script (ignoring the
@@ -478,15 +486,20 @@ fun LibraryScreen(
         }
     }
 
-    fun cancelSelection() {
+    fun hasUnsavedPicks(): Boolean {
         val savedMembers = editingSetId?.let { id ->
             practiceSets.firstOrNull { it.id == id }?.members
         }
-        if (hasUnsavedSelection(selectedValues, savedMembers)) {
-            showDiscardPrompt = true
-        } else {
-            exitSelection()
-        }
+        return selectionMode && hasUnsavedSelection(selectedValues, savedMembers)
+    }
+
+    fun cancelSelection() {
+        if (hasUnsavedPicks()) showDiscardPrompt = true else exitSelection()
+    }
+
+    val askBeforeLeaving = leaveRequested && hasUnsavedPicks()
+    LaunchedEffect(leaveRequested, askBeforeLeaving) {
+        if (leaveRequested && !askBeforeLeaving) onLeave()
     }
 
     // When a set-launched quiz/flashcard closes, the ViewModel raises a one-shot
@@ -979,6 +992,12 @@ fun LibraryScreen(
                     onSetKanjiHints = onSetKanjiHints,
                     appearance = appearance,
                     onSetAppearance = onSetAppearance,
+                    // Closed first: the learner leaves for the home screen, and
+                    // a restored Library would come back with the sheet open.
+                    onAddWidget = {
+                        showScopeSheet = false
+                        KanaWidget.add(context)
+                    },
                     brushInkColor = brushInkColor,
                     onSelectBrushColor = onSelectBrushColor,
                     brushInkColorDark = brushInkColorDark,
@@ -989,15 +1008,28 @@ fun LibraryScreen(
             }
         }
 
-        if (showDiscardPrompt) {
+        if (showDiscardPrompt || askBeforeLeaving) {
+            fun keepEditing() {
+                showDiscardPrompt = false
+                if (leaveRequested) onStay()
+            }
             AlertDialog(
-                onDismissRequest = { showDiscardPrompt = false },
+                onDismissRequest = ::keepEditing,
                 title = { Text("Discard selection?") },
                 confirmButton = {
-                    TextButton(onClick = { exitSelection() }) { Text("Discard") }
+                    TextButton(
+                        onClick = {
+                            if (leaveRequested) {
+                                onClearSave()
+                                onLeave()
+                            } else {
+                                exitSelection()
+                            }
+                        },
+                    ) { Text("Discard") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showDiscardPrompt = false }) { Text("Keep editing") }
+                    TextButton(onClick = ::keepEditing) { Text("Keep editing") }
                 },
             )
         }
@@ -1281,6 +1313,7 @@ private fun ScopeSheetContent(
     onSetKanjiHints: (Boolean) -> Unit,
     appearance: AppearanceMode,
     onSetAppearance: (AppearanceMode) -> Unit,
+    onAddWidget: () -> Unit,
     brushInkColor: Int,
     onSelectBrushColor: (Int) -> Unit,
     brushInkColorDark: Int,
@@ -1565,6 +1598,28 @@ private fun ScopeSheetContent(
             selectedIndex = AppearanceMode.entries.indexOf(appearance),
             onSelect = { onSetAppearance(AppearanceMode.entries[it]) },
         )
+        val context = LocalContext.current
+        if (remember { KanaWidget.canAdd(context) }) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClick = onAddWidget),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = "Add home screen widget",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = "A new kana every day",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 

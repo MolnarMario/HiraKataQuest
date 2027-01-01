@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The kana is a one-color bitmap drawn by KanaWidget, because a widget text
+     can't use the app's font. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_card"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <!-- Both lines shrink to fit, so a large font never cuts them off. -->
+    <TextView
+        android:id="@+id/widget_caption"
+        android:layout_width="match_parent"
+        android:layout_height="18sp"
+        android:autoSizeMaxTextSize="12sp"
+        android:autoSizeMinTextSize="7sp"
+        android:autoSizeStepGranularity="0.5sp"
+        android:autoSizeTextType="uniform"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="@string/widget_name"
+        android:textColor="@color/widget_caption" />
+
+    <ImageView
+        android:id="@+id/widget_kana"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginVertical="4dp"
+        android:layout_weight="1"
+        android:scaleType="fitCenter"
+        android:tint="@color/widget_kana"
+        tools:ignore="ContentDescription,UseAppTint" />
+
+    <TextView
+        android:id="@+id/widget_reading"
+        android:layout_width="match_parent"
+        android:layout_height="24sp"
+        android:autoSizeMaxTextSize="16sp"
+        android:autoSizeMinTextSize="8sp"
+        android:autoSizeStepGranularity="0.5sp"
+        android:autoSizeTextType="uniform"
+        android:gravity="center"
+        android:maxLines="1"
+        tools:text="ki"
+        android:textColor="@color/widget_reading"
+        android:textStyle="bold" />
+</LinearLayout>
