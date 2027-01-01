@@ -2887,6 +2887,8 @@ class PracticeViewModelTest {
             { it.goToOpening(); runCurrent(); it.setAppMode(AppMode.READING) },
             { it.openReadingFlashcardsForCharacter(fortyKana[0]); runCurrent(); it.closeReadingFlashcards() },
             { it.openQuiz(kind = QuizKind.READING); runCurrent(); it.closeQuiz() },
+            // A tap on the widget, while the Library hasn't answered it yet.
+            { it.requestKana(fortyKana[0].character); runCurrent(); it.dropKanaRequest() },
         )
         for (go in leave) {
             val reading = FakeReadingProgressRepository()

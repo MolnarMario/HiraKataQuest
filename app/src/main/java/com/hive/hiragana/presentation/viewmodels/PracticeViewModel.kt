@@ -2220,14 +2220,18 @@ class PracticeViewModel(
     /** What has to stay the same between the tap and the quiz, or the learner has moved on. */
     private data class Place(val mode: AppMode, val tab: Int, val runId: Long?)
 
-    /** Null where Today's 10 can't start: it does in the Library and from its own summary. */
+    /**
+     * Null where Today's 10 can't start: it does in the Library and from its own
+     * summary, unless a tap on the widget is about to replace them.
+     */
     private val PracticeUiState.todaysTenPlace: Place?
         get() {
             val mode = appMode ?: return null
+            if (kanaRequest != null) return null
             val here = if (quiz != null) {
                 quiz.todaysTen && quiz.stage == QuizStage.SUMMARY && quiz.pending.isEmpty()
             } else {
-                !isLoading && readingFlashcard == null && (mode == AppMode.READING || isLibraryOpen)
+                !isLoading && isLibraryShowing
             }
             return if (here) Place(mode, librarySection, quiz?.runId) else null
         }
