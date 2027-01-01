@@ -1,6 +1,7 @@
 package com.hive.hiragana.data.local
 
 import androidx.room.Transaction
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Insert
@@ -25,6 +26,8 @@ data class ReadingProgressEntity(
     val mcqCorrect: Int = 0,
     val typeAttempts: Int = 0,
     val typeCorrect: Int = 0,
+    /** When the latest answer was given; 0 for tallies from before this was stored. */
+    @ColumnInfo(defaultValue = "0") val lastAnsweredAt: Long = 0,
 )
 
 @Dao
@@ -32,14 +35,21 @@ interface ReadingProgressDao {
     @Query("SELECT * FROM reading_progress")
     fun observeAll(): Flow<List<ReadingProgressEntity>>
 
-    /** Ensures a zeroed row exists (no-op if already present) before incrementing. */
+    @Query("SELECT itemKey AS `key`, lastAnsweredAt AS at FROM reading_progress")
+    suspend fun lastPracticed(): List<LastPracticed>
+
+    /**
+     * Ensures a zeroed row exists (no-op if already present) before
+     * incrementing. The tally and its date are written together.
+     */
     @Transaction
-    suspend fun record(key: String, typed: Boolean, correct: Boolean) {
+    suspend fun record(key: String, typed: Boolean, correct: Boolean, answeredAt: Long) {
         ensure(ReadingProgressEntity(key))
         increment(
             key,
             if (!typed) 1 else 0, if (!typed && correct) 1 else 0,
             if (typed) 1 else 0, if (typed && correct) 1 else 0,
+            answeredAt,
         )
     }
 
@@ -51,7 +61,9 @@ interface ReadingProgressDao {
             "mcqAttempts = mcqAttempts + :mcqAttempts, " +
             "mcqCorrect = mcqCorrect + :mcqCorrect, " +
             "typeAttempts = typeAttempts + :typeAttempts, " +
-            "typeCorrect = typeCorrect + :typeCorrect " +
+            "typeCorrect = typeCorrect + :typeCorrect, " +
+            // A save that was retried late never moves the date back.
+            "lastAnsweredAt = MAX(lastAnsweredAt, :answeredAt) " +
             "WHERE itemKey = :key",
     )
     suspend fun increment(
@@ -60,5 +72,9 @@ interface ReadingProgressDao {
         mcqCorrect: Int,
         typeAttempts: Int,
         typeCorrect: Int,
+        answeredAt: Long,
     )
 }
+
+/** When the item [key] was last practiced, in writing or in reading. */
+data class LastPracticed(val key: String, val at: Long)

@@ -4,10 +4,15 @@ import com.hive.hiragana.domain.matching.MatchBoard
 import com.hive.hiragana.domain.matching.MatchEvent
 import com.hive.hiragana.domain.matching.MatchPair
 import com.hive.hiragana.domain.matching.MatchSide
+import com.hive.hiragana.domain.model.BestResult
+import com.hive.hiragana.domain.model.BestSetup
+import com.hive.hiragana.domain.model.BestSource
+import com.hive.hiragana.domain.model.FinishedRun
 import com.hive.hiragana.domain.model.HiraganaCharacter
 import com.hive.hiragana.domain.model.KanaUnits
 import com.hive.hiragana.domain.model.KanjiForm
 import com.hive.hiragana.domain.model.KanjiUsage
+import com.hive.hiragana.domain.model.PracticeSetType
 import com.hive.hiragana.domain.model.SpecialKana
 import com.hive.hiragana.domain.model.StreakEncouragement
 import com.hive.hiragana.domain.model.VocabularyWord
@@ -228,8 +233,9 @@ data class QuizState(
     // The clock (a per-run setup choice, both quiz kinds). Every time below
     // comes from the injected [elapsedTime].
     val timerMode: QuizTimerMode = QuizTimerMode.OFF,
-    // Stopwatch: [startedAtMillis] is captured when the quiz enters RUNNING and
-    // [elapsedMillis] is frozen when it reaches SUMMARY. Null in other modes.
+    // Stopwatch, and a Match quiz without a timer, which is measured unseen:
+    // [startedAtMillis] is when the quiz entered RUNNING and [elapsedMillis] is
+    // null while it runs and frozen once it stops. Null in other modes.
     val startedAtMillis: Long? = null,
     val elapsedMillis: Long? = null,
     // Countdown: the time the learner set, or null to follow the suggestion.
@@ -252,8 +258,39 @@ data class QuizState(
     // The board of a running or finished Match quiz, which has no current
     // item; null for every other quiz.
     val match: MatchQuiz? = null,
+    // A Today's 10 quiz: it skips the setup card, and "Quiz again" picks a new mix.
+    val todaysTen: Boolean = false,
+    // What the Today's 10 runs of this overlay asked so far, by answer. It
+    // counts as practiced today, also if nothing was saved about it.
+    val askedToday: Set<String> = emptySet(),
+    // This run re-asks items of the one before it.
+    val retake: Boolean = false,
+    // Some answer in this run was wrong, also one that was corrected later.
+    val everWrong: Boolean = false,
+    // The setup this run was started with, which its best time is stored under.
+    val bestSetup: BestSetup? = null,
+    // How a run that counts compares to the best before it, once that is saved.
+    val bestResult: BestResult? = null,
 ) {
     val current: QuizItem? get() = items.getOrNull(index)
+
+    internal val isMatch get() = kind == QuizKind.READING && readingAnswerStyle == ReadingAnswerStyle.MATCH
+
+    /** Whether a run with this setup is measured, so that it can set a best time. */
+    val isTimedReading: Boolean
+        get() = kind == QuizKind.READING && (timerMode != QuizTimerMode.OFF || isMatch)
+
+    /** How long the finished run took; null if nobody measured it. */
+    private val runMillis: Long?
+        get() = if (timerMode == QuizTimerMode.COUNTDOWN) timeLeftMillis()?.let { timeLimitSeconds * 1000L - it }
+        else elapsedMillis
+
+    /** The time this run may set as a best, or null if it doesn't count (see [FinishedRun]). */
+    val countingMillis: Long?
+        get() = if (stage != QuizStage.SUMMARY || !isTimedReading) null else FinishedRun(
+            millis = runMillis, items = items.size, right = items.count { results[it.key] == 100 },
+            everWrong = everWrong, timedOut = timedOut, retake = retake, todaysTen = todaysTen,
+        ).countingMillis
 
     private val secondsPerItem: Int
         get() = if (kind == QuizKind.WRITING) {
@@ -292,8 +329,32 @@ data class QuizState(
     /** Every item is answered, so there is nothing left to race against. */
     val allAnswered: Boolean get() = items.all { it.key in submittedKeys }
 
-    /** Stops the countdown once the last item is answered, so reading its answer costs no time. */
-    fun stopCountdownIfDone() = if (isLast || allAnswered) stopCountdown() else this
+    private fun stopStopwatch() =
+        if (elapsedMillis != null) this else copy(elapsedMillis = startedAtMillis?.let { elapsedTime() - it })
+
+    private val isClockRunning: Boolean
+        get() = countdownSince != null || (startedAtMillis != null && elapsedMillis == null)
+
+    /** Stops whichever clock there is. A stopped one keeps its time. */
+    fun stopClock() = stopCountdown().stopStopwatch()
+
+    /**
+     * Stops the clock once the last item is answered, so reading its answer
+     * costs no time. A writing quiz's stopwatch runs until the summary.
+     */
+    fun stopClockIfDone() = when {
+        !isLast && !allAnswered -> this
+        kind == QuizKind.READING -> stopClock()
+        else -> stopCountdown()
+    }
+
+    /** Going back: a clock the last answer stopped goes on while anything is unanswered. */
+    fun resumeClock() = when {
+        isClockRunning || allAnswered -> this
+        timerMode == QuizTimerMode.COUNTDOWN -> startCountdown()
+        elapsedMillis != null -> copy(startedAtMillis = elapsedTime() - elapsedMillis, elapsedMillis = null)
+        else -> this
+    }
 
     /** The countdown ran out before the learner answered or skipped this item. */
     fun notReached(key: String) = timedOut && key !in submittedKeys && key !in skippedKeys
@@ -302,16 +363,26 @@ data class QuizState(
         key in incomplete || (results[key]?.let { it < threshold } == true)
 
     /** [runId] must be new for every run, so nothing left over from an old one can touch it. */
-    fun begin(runId: Long, items: List<QuizItem>, pools: AnswerPools = options): QuizState {
+    fun begin(
+        runId: Long,
+        items: List<QuizItem>,
+        pools: AnswerPools = options,
+        bestSetup: BestSetup? = null,
+        retake: Boolean = false,
+    ): QuizState {
         val run = copy(
             stage = QuizStage.RUNNING, runId = runId, items = items, options = pools,
             index = 0, revealed = false, submitted = false, results = emptyMap(),
             submittedKeys = emptySet(), skippedKeys = emptySet(),
             pending = emptyMap(), incomplete = emptySet(),
-            startedAtMillis = if (timerMode == QuizTimerMode.STOPWATCH) elapsedTime() else null,
+            startedAtMillis = elapsedTime().takeIf {
+                timerMode == QuizTimerMode.STOPWATCH || (timerMode == QuizTimerMode.OFF && isMatch)
+            },
             elapsedMillis = null, remainingMillis = null, countdownSince = null,
             countdownPaused = false, lastSeconds = false, timedOut = false,
             streak = 0, streakMessage = null, match = null,
+            retake = retake, everWrong = false, bestSetup = bestSetup, bestResult = null,
+            askedToday = if (todaysTen) askedToday + items.map { it.answer } else askedToday,
         ).withMatchBoard()
         if (timerMode != QuizTimerMode.COUNTDOWN) return run
         return run.copy(remainingMillis = run.timeLimitSeconds * 1000L).startCountdown()
@@ -424,7 +495,7 @@ private fun MatchQuiz.next(pools: AnswerPools, reverse: Boolean): MatchQuiz? = w
 }
 
 private fun QuizState.withMatchBoard(): QuizState {
-    if (kind != QuizKind.READING || readingAnswerStyle != ReadingAnswerStyle.MATCH) return this
+    if (!isMatch) return this
     val rounds = matchRounds(items, withMeanings = readingTestMeaning && items.all { it.subtitle != null })
     return copy(match = startMatch(runId, rounds, options, matchReverse))
 }
@@ -443,6 +514,7 @@ internal fun QuizState.tapMatch(side: MatchSide, slot: Int): Pair<QuizState, Mat
         is MatchEvent.Wrong -> tapped.copy(
             results = results + (event.key to 0),
             submittedKeys = submittedKeys + event.key,
+            everWrong = true,
         )
         is MatchEvent.Matched -> {
             // With meanings, a word is only done in its second round.
@@ -452,7 +524,7 @@ internal fun QuizState.tapMatch(side: MatchSide, slot: Int): Pair<QuizState, Mat
                 submittedKeys = if (done) submittedKeys + event.key else submittedKeys,
             )
             if (!match.board.isFinished || !match.isLastRound) matched
-            else matched.stopCountdown().copy(elapsedMillis = startedAtMillis?.let { elapsedTime() - it })
+            else matched.stopClock()
         }
         else -> tapped
     }
@@ -559,6 +631,31 @@ val QuizItem.recallPrompt: String
         "ウォ", "ディ", "ドゥ", "ウィ", "ウェ" -> "$prompt · combination"
         else -> SpecialKana.readingLabel(answer) ?: prompt
     }
+
+/** The setup a best time of [quiz] belongs to, for a run over [items] items. */
+internal fun PracticeUiState.bestSetupOf(quiz: QuizState, items: Int = quiz.requestedCount): BestSetup {
+    val set = practiceSet(quiz.selectedSetId)
+    return BestSetup(
+        words = set?.type == PracticeSetType.WORDS,
+        answer = quiz.readingAnswerStyle.name.lowercase(),
+        reverse = quiz.readingDirection == ReadingDirection.ROMAJI_TO_KANA,
+        testMeaning = quiz.readingTestMeaning,
+        script = set?.script ?: activeScript,
+        items = items,
+        source = if (set != null) BestSource.SavedSet(set.id, set.members)
+        else BestSource.Scope(includeDiacritics, includeYoon, includeExtended),
+    )
+}
+
+/**
+ * The best time to show beside [quiz]: on the setup card the one of exactly
+ * that setup, and on the summary the one of the setup the run began with.
+ */
+internal fun PracticeUiState.bestTimeFor(quiz: QuizState): Long? {
+    if (!quiz.isTimedReading || quiz.stage == QuizStage.RUNNING) return null
+    val setup = if (quiz.stage == QuizStage.SETUP) bestSetupOf(quiz) else quiz.bestSetup
+    return setup?.let { personalBests[it.key] }
+}
 
 data class AnswerPools(
     val glyphs: List<String> = emptyList(),

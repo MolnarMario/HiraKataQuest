@@ -19,14 +19,17 @@ import com.hive.hiragana.domain.model.AppMode
 import com.hive.hiragana.domain.model.AppearanceMode
 import com.hive.hiragana.domain.model.CUSTOM_MNEMONIC_STORY_MAX
 import com.hive.hiragana.domain.model.CUSTOM_MNEMONIC_TITLE_MAX
+import com.hive.hiragana.domain.model.BestResult
 import com.hive.hiragana.domain.model.CharacterForm
 import com.hive.hiragana.domain.model.DefaultPracticeSets
+import com.hive.hiragana.domain.model.DeviceClock
 import com.hive.hiragana.domain.model.Grade
 import com.hive.hiragana.domain.model.HiraganaCharacter
 import com.hive.hiragana.domain.model.KanaMnemonic
 import com.hive.hiragana.domain.model.KanaReading
 import com.hive.hiragana.domain.model.KanaUnits
 import com.hive.hiragana.domain.model.PracticeLayout
+import com.hive.hiragana.domain.model.PracticeRecord
 import com.hive.hiragana.domain.model.PracticeSet
 import com.hive.hiragana.domain.model.PracticeSetType
 import com.hive.hiragana.domain.model.PracticeSource
@@ -36,9 +39,11 @@ import com.hive.hiragana.domain.model.ScriptScope
 import com.hive.hiragana.domain.model.SpecialKana
 import com.hive.hiragana.domain.model.StreakEncouragement
 import com.hive.hiragana.domain.model.StrongKanaWords
+import com.hive.hiragana.domain.model.TodaysTen
 import com.hive.hiragana.domain.model.VocabularyWord
 import com.hive.hiragana.domain.repository.CharacterRepository
 import com.hive.hiragana.domain.repository.HandwritingRecognizer
+import com.hive.hiragana.domain.repository.PersonalBestRepository
 import com.hive.hiragana.domain.repository.PracticeRepository
 import com.hive.hiragana.domain.repository.PracticeSetRepository
 import com.hive.hiragana.domain.repository.ReadingProgressRepository
@@ -68,6 +73,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -227,6 +233,9 @@ data class PracticeUiState(
     // string, for the Library tint + rows in READING mode. From the DB, carried
     // across resets.
     val readingStats: Map<String, ReadingProgress> = emptyMap(),
+    // The best time in millis per reading quiz setup (BestSetup.key). From the
+    // DB, carried across resets.
+    val personalBests: Map<String, Long> = emptyMap(),
     // The device's Japanese TTS voice status — gates the pronunciation button
     // (play / offer download / disabled). Set by the VM's status collector.
     val ttsStatus: VoiceStatus = VoiceStatus.UNAVAILABLE,
@@ -452,12 +461,13 @@ class PracticeViewModel(
     private val settingsRepository: SettingsRepository,
     private val practiceSetRepository: PracticeSetRepository,
     private val readingProgressRepository: ReadingProgressRepository,
+    private val personalBestRepository: PersonalBestRepository,
     private val handwritingRecognizer: HandwritingRecognizer,
     // Speaks readings aloud via the device's built-in Japanese TTS.
     private val ttsPlayer: PronunciationPlayer,
     // Checks GitHub Releases for a newer build and installs it (no Play Store).
     private val appUpdater: AppUpdater,
-    private val clock: Clock = Clock.systemDefaultZone(),
+    private val clock: Clock = DeviceClock,
     private val scoringDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val elapsedTime: () -> Long = android.os.SystemClock::elapsedRealtime,
 ) : ViewModel() {
@@ -556,6 +566,11 @@ class PracticeViewModel(
         storage("Couldn’t load reading scores. Retry to reconnect.") {
             readingProgressRepository.observe().collect { stats ->
                 _uiState.update { it.copy(readingStats = stats.associateBy { s -> s.itemKey }) }
+            }
+        }
+        storage("Couldn’t load your best times. Retry to reconnect.") {
+            personalBestRepository.observe().collect { bests ->
+                _uiState.update { it.copy(personalBests = bests) }
             }
         }
         // Long-lived: mirrors the TTS engine's async status into UI state so the
@@ -1812,15 +1827,27 @@ class PracticeViewModel(
                     submittedKeys = q.submittedKeys + item.key,
                     streak = newStreak,
                     streakMessage = message,
-                ).stopCountdownIfDone(),
+                    everWrong = q.everWrong || !correct,
+                ).stopClockIfDone(),
             )
         }
         // Persist the pass/fail into the reading tally (keyed by the glyph/word,
         // split by answer style). Fire-and-forget; the Library tint updates via
         // the readingStats collector.
+        val answeredAt = clock.millis()
         storage("Couldn’t save your reading for ${item.answer}.") {
-            readingProgressRepository.record(item.answer, typed, correct)
+            readingProgressRepository.record(item.answer, typed, correct, answeredAt)
         }
+    }
+
+    /**
+     * The reading of a word was wrong while its meaning is still to come. The
+     * item has no result yet, and the learner can still go back and start it
+     * over, but a run with a mistake never sets a best time.
+     */
+    fun readingMistake() {
+        if (endQuizIfTimeUp()) return
+        _uiState.update { it.copy(quiz = it.quiz?.copy(everWrong = true)) }
     }
 
     // --- Match, in the quiz and in practice. The rules live in QuizRules; only the waiting is done here.
@@ -1835,11 +1862,12 @@ class PracticeViewModel(
         _uiState.update { it.copy(quiz = quiz) }
         if (!scheduleMatch(event, quiz.match)) return null
         // An item enters the results once, so it reaches the tally once.
+        val answeredAt = clock.millis()
         for (key in quiz.results.keys - before.results.keys) {
             val kana = quiz.items.first { it.key == key }.answer
             val correct = quiz.results[key] == 100
             storage("Couldn’t save your reading for $kana.") {
-                readingProgressRepository.record(kana, typed = false, correct = correct)
+                readingProgressRepository.record(kana, typed = false, correct = correct, answeredAt = answeredAt)
             }
         }
         return quiz.match?.feedback
@@ -1893,6 +1921,7 @@ class PracticeViewModel(
             else state.readingFlashcard?.match
             if (now?.runId == match.runId && now.roundIndex == match.roundIndex) change(state) else state
         }
+        saveBest()
     }
 
     /** Flashcards: choose, type or match. See [withAnswerStyle] for where each one goes on. */
@@ -2064,27 +2093,125 @@ class PracticeViewModel(
      * Builds the quiz deck and starts writing (also "Quiz again" on the
      * summary). For the default source, the active-script characters are
      * shuffled. For a saved set, the set's members (characters OR words) are the
-     * pool, resolved to deck entries and shuffled.
+     * pool, resolved to deck entries and shuffled. A Today's 10 quiz gets a new
+     * mix instead.
      */
     fun startQuiz() {
+        if (_uiState.value.quiz?.todaysTen == true) return startTodaysTen()
         _uiState.update { state ->
             val quiz = state.quiz ?: return@update state
             val pool = buildQuizPool(state, quiz.selectedSetId)
             if (pool.isEmpty() || quiz.pending.isNotEmpty()) return@update state
+            val items = pool.take(quiz.requestedCount.coerceIn(1, pool.size))
             state.copy(
                 quiz = quiz.begin(
                     ++quizRunSeq,
-                    pool.take(quiz.requestedCount.coerceIn(1, pool.size)),
-                    if (quiz.kind == QuizKind.READING) state.answerPools(
-                        pool.map { it.answer },
-                        pool.map { SpecialKana.readingLabel(it.answer) ?: it.prompt },
-                        pool.mapNotNull { it.subtitle },
-                    ) else AnswerPools(),
+                    items,
+                    state.answerPools(quiz.kind, pool),
+                    bestSetup = if (quiz.kind == QuizKind.READING) state.bestSetupOf(quiz, items.size) else null,
                 ),
                 canvasClearKey = state.canvasClearKey + 1,
             )
         }
         watchCountdown()
+    }
+
+    /** Wrong answers for a reading quiz come from its whole source, [pool]. Writing needs none. */
+    private fun PracticeUiState.answerPools(kind: QuizKind, pool: List<QuizItem>) =
+        if (kind != QuizKind.READING) AnswerPools() else answerPools(
+            pool.map { it.answer },
+            pool.map { SpecialKana.readingLabel(it.answer) ?: it.prompt },
+            pool.mapNotNull { it.subtitle },
+        )
+
+    /** The run whose time [saveBest] has dealt with. */
+    private var bestSavedFor: Long? = null
+
+    /** On the summary: stores the run's time if it counts, once, and shows how it compares. */
+    private fun saveBest() {
+        val quiz = _uiState.value.quiz ?: return
+        val setup = quiz.bestSetup ?: return
+        val millis = quiz.countingMillis ?: return
+        if (quiz.runId == bestSavedFor) return
+        bestSavedFor = quiz.runId
+        val achievedAt = clock.millis()
+        storage("Couldn’t save your best time.") {
+            val previous = personalBestRepository.record(setup.key, millis, achievedAt)
+            _uiState.update { live ->
+                if (live.quiz?.runId != quiz.runId) live
+                else live.copy(quiz = live.quiz.copy(bestResult = BestResult(millis, previous)))
+            }
+        }
+    }
+
+    // --- Today's 10: a quiz on ten weak or long unpracticed items, without a setup card.
+
+    private var todaysTenJob: Job? = null
+
+    /** What has to stay the same between the tap and the quiz, or the learner has moved on. */
+    private data class Place(val mode: AppMode, val tab: Int, val runId: Long?)
+
+    /** Null where Today's 10 can't start: it does in the Library and from its own summary. */
+    private val PracticeUiState.todaysTenPlace: Place?
+        get() {
+            val mode = appMode ?: return null
+            val here = if (quiz != null) {
+                quiz.todaysTen && quiz.stage == QuizStage.SUMMARY && quiz.pending.isEmpty()
+            } else {
+                !isLoading && readingFlashcard == null && (mode == AppMode.READING || isLibraryOpen)
+            }
+            return if (here) Place(mode, librarySection, quiz?.runId) else null
+        }
+
+    /**
+     * The Library's "Today's 10", and "Quiz again" on its summary. The mix is
+     * worked out on every tap (see [TodaysTen]) and nothing about it is saved.
+     * Until the quiz opens, further taps do nothing and leaving cancels it.
+     */
+    fun startTodaysTen() {
+        if (todaysTenJob?.isActive == true) return
+        val place = _uiState.value.todaysTenPlace ?: return
+        val opening = viewModelScope.launch {
+            val dates = lastPracticed(place.mode)
+            _uiState.update { if (it.todaysTenPlace == place) it.withTodaysTen(dates) else it }
+        }
+        todaysTenJob = opening
+        viewModelScope.launch {
+            _uiState.first { it.todaysTenPlace != place }
+            opening.cancel()
+        }
+    }
+
+    /** Without the dates the mix still knows every score, so a failed read isn't worth an error. */
+    private suspend fun lastPracticed(mode: AppMode): Map<String, Long> = try {
+        if (mode == AppMode.READING) readingProgressRepository.lastPracticed()
+        else practiceRepository.lastPracticed()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "No practice dates for Today's 10", e)
+        emptyMap()
+    }
+
+    private fun PracticeUiState.withTodaysTen(dates: Map<String, Long>): PracticeUiState {
+        val words = librarySection == SECTION_WORDS
+        val scope: List<QuizItem> =
+            if (words) activeScriptWords.map { WordQuizItem(it, prompt = pronunciationOf(it)) }
+            else activeScriptCharacters.map { CharQuizItem(it) }
+        val kind = if (appMode == AppMode.READING) QuizKind.READING else QuizKind.WRITING
+        val now = clock.millis()
+        val mix = TodaysTen.pick(scope, TodaysTen.startOfToday(clock), Random.Default) { item ->
+            val key = item.answer
+            val score = if (kind == QuizKind.READING) readingStats[key]?.colorPercent
+            else scoreStats[key]?.displayAverage
+            val date = if (quiz != null && key in quiz.askedToday) now else dates[key]
+            if (score == null && date == null) null else PracticeRecord(score, date ?: 0L)
+        }
+        if (mix.isEmpty()) return this
+        val setup = quiz ?: QuizState(
+            elapsedTime = elapsedTime, showGrid = isGridEnabled, kind = kind, wordSource = words, todaysTen = true,
+        )
+        return showingQuiz(setup.begin(++quizRunSeq, mix, answerPools(kind, scope)))
     }
 
     /**
@@ -2103,7 +2230,7 @@ class PracticeViewModel(
             val missed = quiz.items.filter { quiz.results[it.key] != 100 }
             if (missed.isEmpty()) return@update state
             state.copy(
-                quiz = quiz.begin(++quizRunSeq, missed.shuffled()),
+                quiz = quiz.begin(++quizRunSeq, missed.shuffled(), retake = true),
                 canvasClearKey = state.canvasClearKey + 1,
             )
         }
@@ -2128,7 +2255,7 @@ class PracticeViewModel(
             val below = quiz.items.filter { quiz.needsRetake(it.key, threshold) }
             if (below.isEmpty()) return@update state
             state.copy(
-                quiz = quiz.begin(++quizRunSeq, below.shuffled()),
+                quiz = quiz.begin(++quizRunSeq, below.shuffled(), retake = true),
                 canvasClearKey = state.canvasClearKey + 1,
             )
         }
@@ -2205,29 +2332,24 @@ class PracticeViewModel(
             val left = quiz.current?.key
             val passedOver = if (left == null || left in quiz.submittedKeys) quiz.skippedKeys else quiz.skippedKeys + left
             state.showingQuiz(
-                (if (finished) quiz.stopCountdown() else quiz).copy(
+                // Only the last item finishes the quiz. A clock its answer
+                // stopped keeps that time.
+                (if (finished) quiz.stopClock() else quiz).copy(
                     stage = if (finished) QuizStage.SUMMARY else QuizStage.RUNNING,
                     index = if (finished) quiz.index else quiz.index + 1,
                     revealed = false,
                     submitted = false,
                     // An item on screen again is open again, not skipped.
                     skippedKeys = if (finished) passedOver else passedOver - quiz.items[quiz.index + 1].key,
-                    // Freeze the stopwatch total for the summary. Only the last
-                    // item finishes the quiz, and only this path reaches SUMMARY
-                    // (both writing and reading advance through here).
-                    elapsedMillis = if (finished) {
-                        quiz.startedAtMillis?.let { quiz.elapsedTime() - it }
-                    } else {
-                        quiz.elapsedMillis
-                    },
                 ),
             )
         }
+        saveBest()
     }
 
     /**
      * "Back" in a quiz: returns to the previous character (blank canvas, writing
-     * sub-state). A countdown the last answer stopped goes on while anything is
+     * sub-state). A clock the last answer stopped goes on while anything is
      * still unanswered, so going back for a skipped item isn't free time.
      */
     fun quizBack() {
@@ -2235,9 +2357,8 @@ class PracticeViewModel(
         _uiState.update { state ->
             val quiz = state.quiz ?: return@update state
             if (quiz.stage != QuizStage.RUNNING || quiz.index == 0) return@update state
-            val resumes = quiz.countdownSince == null && !quiz.allAnswered
             state.showingQuiz(
-                (if (resumes) quiz.startCountdown() else quiz).copy(
+                quiz.resumeClock().copy(
                     index = quiz.index - 1, revealed = false, submitted = false,
                     skippedKeys = quiz.skippedKeys - quiz.items[quiz.index - 1].key,
                 ),
@@ -2270,7 +2391,7 @@ class PracticeViewModel(
                     submitted = true, revealed = true, submittedKeys = quiz.submittedKeys + key,
                     pending = quiz.pending + (key to attempt), results = quiz.results - key,
                     incomplete = quiz.incomplete - key,
-                ).stopCountdownIfDone(),
+                ).stopClockIfDone(),
             )
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -2370,6 +2491,7 @@ class PracticeViewModel(
                     settingsRepository = application.container.settingsRepository,
                     practiceSetRepository = application.container.practiceSetRepository,
                     readingProgressRepository = application.container.readingProgressRepository,
+                    personalBestRepository = application.container.personalBestRepository,
                     handwritingRecognizer = application.container.handwritingRecognizer,
                     ttsPlayer = application.container.ttsPronunciationPlayer,
                     appUpdater = application.container.appUpdater,

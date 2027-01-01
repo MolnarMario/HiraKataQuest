@@ -204,6 +204,64 @@ class PracticeSmokeTest {
     }
 
     @Test
+    fun todaysTenRunsFromTheLibraryAndBackToItsTab() {
+        ui.runOnIdle {
+            vm.setActiveScript(Script.HIRAGANA)
+            vm.setAppMode(AppMode.READING)
+            vm.setLibrarySection(0)
+        }
+        for (words in listOf(false, true)) {
+            if (words) ui.onNodeWithText("Words", substring = true).performClick()
+            ui.onNodeWithText(if (words) "words" else "kana", substring = true, useUnmergedTree = true).assertExists()
+            ui.onNodeWithText("Today's 10").performClick()
+            ui.waitUntil(5_000) { vm.uiState.value.quiz?.stage == QuizStage.RUNNING }
+            val first = vm.uiState.value.quiz!!.items.map { it.answer }
+            assertEquals(10, first.size)
+            ui.onNodeWithText("Read 1/10").assertIsDisplayed()
+            ui.runOnIdle { repeat(10) { vm.readingResult(true); vm.quizAdvance() } }
+            ui.onNodeWithText("Today's 10 complete").assertIsDisplayed()
+            ui.onNodeWithText("Quiz again").performScrollTo().performClick()
+            ui.waitUntil(5_000) { vm.uiState.value.quiz?.stage == QuizStage.RUNNING }
+            assertTrue(vm.uiState.value.quiz!!.items.none { it.answer in first })
+            ui.runOnIdle { vm.closeQuiz() }
+            ui.onNodeWithText(if (words) "Words" else "Characters", substring = true).assertIsSelected()
+        }
+        ui.onNodeWithContentDescription("Search").performClick()
+        ui.onNodeWithText("Today's 10").assertDoesNotExist()
+    }
+
+    @Test
+    fun matchingWithoutATimerSetsABestTime() {
+        ui.runOnIdle {
+            vm.setAppMode(AppMode.READING)
+            vm.setActiveScript(Script.HIRAGANA)
+            // A new set every time, so there is no best from an earlier test run.
+            vm.savePracticeSet("Best ${System.nanoTime()}", PracticeSetType.CHARACTERS, Script.HIRAGANA, listOf("あ", "い"))
+        }
+        ui.waitUntil(10_000) { vm.uiState.value.practiceSets.any { it.name.startsWith("Best ") } }
+        val set = vm.uiState.value.practiceSets.filter { it.name.startsWith("Best ") }.maxBy { it.id }
+        fun matchAll() {
+            for (key in vm.uiState.value.quiz!!.items.map { it.key }) ui.runOnIdle {
+                for (side in MatchSide.entries) {
+                    vm.matchTap(side, vm.uiState.value.quiz!!.match!!.board.tiles(side).indexOfFirst { it.key == key })
+                }
+            }
+            ui.waitUntil(5_000) { vm.uiState.value.quiz!!.stage == QuizStage.SUMMARY }
+        }
+        ui.runOnIdle { vm.openQuiz(set.id, QuizKind.READING) }
+        ui.onNodeWithText("Match").performScrollTo().performClick()
+        ui.onNodeWithText("Start quiz").performClick()
+        matchAll()
+        ui.waitUntil(5_000) { vm.uiState.value.quiz!!.bestResult != null }
+        ui.onNodeWithText("New best: ", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Your first time for this quiz").assertIsDisplayed()
+        ui.runOnIdle { vm.closeQuiz(); vm.openQuiz(set.id, QuizKind.READING) }
+        ui.onNodeWithText("Best 0:", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("Match").performScrollTo().performClick()
+        ui.onNodeWithText("Best 0:", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun submitLocksInkAndShowsSummary() {
         ui.runOnIdle {
             vm.setAppMode(AppMode.WRITING)

@@ -11,6 +11,7 @@ import com.hive.hiragana.domain.update.AppUpdater
 import com.hive.hiragana.data.repository.AssetCharacterRepository
 import com.hive.hiragana.data.repository.PrefsSettingsRepository
 import com.hive.hiragana.data.repository.RoomLearningRepository
+import com.hive.hiragana.data.repository.RoomPersonalBestRepository
 import com.hive.hiragana.data.repository.RoomPracticeRepository
 import com.hive.hiragana.data.repository.RoomPracticeSetRepository
 import com.hive.hiragana.data.repository.RoomReadingProgressRepository
@@ -20,6 +21,7 @@ import com.hive.hiragana.domain.audio.PronunciationPlayer
 import com.hive.hiragana.domain.repository.CharacterRepository
 import com.hive.hiragana.domain.repository.HandwritingRecognizer
 import com.hive.hiragana.domain.repository.LearningRepository
+import com.hive.hiragana.domain.repository.PersonalBestRepository
 import com.hive.hiragana.domain.repository.PracticeRepository
 import com.hive.hiragana.domain.repository.PracticeSetRepository
 import com.hive.hiragana.domain.repository.SettingsRepository
@@ -85,6 +87,10 @@ class AppContainer(context: Context) {
 
     val readingProgressRepository: ReadingProgressRepository by lazy {
         RoomReadingProgressRepository(database.readingProgressDao())
+    }
+
+    val personalBestRepository: PersonalBestRepository by lazy {
+        RoomPersonalBestRepository(database.personalBestDao())
     }
 
     val settingsRepository: SettingsRepository by lazy {

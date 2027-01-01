@@ -64,6 +64,8 @@ behind progress.
 - **When the time runs out**, the quiz ends and shows what you answered and
   what you didn't reach. You can retake just those in the reading quiz.
   Leaving the app pauses the countdown.
+- **Beat your best time.** Finish a matching quiz or a timed reading quiz
+  without a mistake and the app keeps your fastest time for that exact quiz.
 
 ### Read it in print
 
@@ -91,6 +93,9 @@ behind progress.
 
 ### Know what to practise next
 
+- **Today's 10.** One tap in the Library starts a quiz on ten kana or words:
+  your weakest ones and the ones you haven't practised for longest. There are
+  no due dates and nothing piles up.
 - **A Library tinted by your scores.** Every character, word and set goes
   from red to green by your average, in a list or as a gojūon chart.
 - **Practice sets.** Built-in sets for every gojūon row, kana category and a

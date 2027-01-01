@@ -42,6 +42,9 @@ abstract class PracticeAttemptDao {
     @Query("SELECT * FROM practice_history ORDER BY created_at DESC")
     abstract fun observeAll(): Flow<List<PracticeAttemptEntity>>
 
+    @Query("SELECT character AS `key`, MAX(created_at) AS at FROM practice_history GROUP BY character")
+    abstract suspend fun lastPracticed(): List<LastPracticed>
+
     @Query("UPDATE practice_history SET headline_score = :headline WHERE id = :id")
     protected abstract suspend fun changeHeadline(id: Long, headline: Float)
 
