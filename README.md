@@ -49,6 +49,9 @@ behind progress.
 - **Write from memory.** **Quiz me** shows only the romaji and hides the
   guide. It works on whole words too, scoring each kana separately. You can
   also hide the guide or the grid in normal practice.
+- **Replay your writing.** After Submit, **Replay** lays your strokes over the
+  correct ones and plays them back at your own speed. What drifted turns
+  orange, and strokes you missed are drawn in red.
 - **Worksheet sizes.** XL is one big scored copy; L, M and S fill the sheet
   with smaller copies for repetition. **Undo** takes back only your last
   stroke.

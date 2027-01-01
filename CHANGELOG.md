@@ -12,6 +12,15 @@ listed newest-first by milestone. Detailed provenance lives in
 
 ## [Unreleased]
 
+### 2027-01-01 — Replay my writing
+
+#### Added
+- **Replay your writing after Submit.** Your strokes slide onto the correct
+  character and play back one by one at your own speed, with the correct stroke
+  in red on top. The parts that drifted turn orange, and strokes you left out
+  are drawn in red at the end. It works for single kana and whole words, in
+  practice and in the writing quiz, and never changes your score.
+
 ### 2026-08-02 — 0.4.0: A real vocabulary, kanji reference, and honest scores
 
 #### Added
