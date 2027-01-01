@@ -23,6 +23,9 @@ interface PracticeRepository {
     /** Newest first. Unused by the MVP UI, ready for a history screen. */
     fun observeAttempts(): Flow<List<PracticeAttempt>>
 
+    /** When each written character or word was last written, in epoch millis. */
+    suspend fun lastPracticed(): Map<String, Long>
+
     /** Per-glyph quality aggregates (avg/best form + fit) for the Library history. */
     fun observeScoreSummaries(): Flow<List<CharacterScoreSummary>>
 }

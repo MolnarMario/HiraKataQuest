@@ -194,6 +194,8 @@ fun QuizScreen(
     glyphStrokesFor: (List<String>) -> List<List<String>> = { emptyList() },
     // Reading-quiz callbacks (ignored by writing quizzes).
     onReadingResult: (Boolean) -> Unit = {},
+    // A word's reading was wrong and its meaning is still to come.
+    onReadingMistake: () -> Unit = {},
     onMatchTap: (MatchSide, Int) -> Unit = { _, _ -> },
     onSetAnswerStyle: (ReadingAnswerStyle) -> Unit = {},
     onSetReadingDirection: (ReadingDirection) -> Unit = {},
@@ -209,6 +211,8 @@ fun QuizScreen(
     onSetTimerMode: (QuizTimerMode) -> Unit = {},
     onSetTimeLimit: (Int) -> Unit = {},
     onSetTestMeaning: (Boolean) -> Unit = {},
+    // The best time in millis for the setup on the card, or the one just run.
+    bestTime: Long? = null,
     // Deck characters for a kana string's reading units — the reading quiz's
     // reveal card uses it for the "print differs" badge (handwritten strokes).
     unitCharactersFor: (String) -> List<HiraganaCharacter> = { emptyList() },
@@ -249,6 +253,7 @@ fun QuizScreen(
                 onSetShowStrokeDemo = onSetShowStrokeDemo,
                 onSetTimerMode = onSetTimerMode,
                 onSetTimeLimit = onSetTimeLimit,
+                bestTime = bestTime,
                 mnemonicsEnabled = mnemonicsEnabled,
             )
             QuizStage.RUNNING -> if (quiz.match != null) {
@@ -257,6 +262,7 @@ fun QuizScreen(
                 ReadingQuizRunning(
                     quiz = quiz,
                     onReadingResult = onReadingResult,
+                    onReadingMistake = onReadingMistake,
                     onAdvance = onAdvance,
                     onBack = onBack,
                     onClose = onClose,
@@ -303,6 +309,7 @@ fun QuizScreen(
                 onRetryWrong = onRetryWrong,
                 onRetryBelowScore = onRetryBelowScore,
                 onClose = onClose,
+                bestTime = bestTime,
                 onSpeak = onSpeak,
                 ttsStatus = ttsStatus,
                 unitCharactersFor = unitCharactersFor,
@@ -398,7 +405,7 @@ internal fun QuizTimerChip(
 private fun StopwatchChip(quiz: QuizState, modifier: Modifier) {
     val start = quiz.startedAtMillis ?: return
     val running = quiz.elapsedMillis == null
-    var now by remember { mutableLongStateOf(quiz.elapsedTime()) }
+    var now by remember(start) { mutableLongStateOf(quiz.elapsedTime()) }
     LaunchedEffect(running, start) {
         while (running) {
             now = quiz.elapsedTime()
@@ -486,6 +493,7 @@ private fun QuizSetup(
     onSetShowStrokeDemo: (Boolean) -> Unit = {},
     onSetTimerMode: (QuizTimerMode) -> Unit = {},
     onSetTimeLimit: (Int) -> Unit = {},
+    bestTime: Long? = null,
     mnemonicsEnabled: Boolean = true,
 ) {
     val selectedSet = practiceSets.firstOrNull { it.id == quiz.selectedSetId }
@@ -578,6 +586,7 @@ private fun QuizSetup(
                         quiz = quiz,
                         onSetTimerMode = onSetTimerMode,
                         onSetTimeLimit = onSetTimeLimit,
+                        bestTime = bestTime,
                     )
                     if (reading) {
                         // Direction first: it decides what the item even asks,
@@ -812,6 +821,7 @@ private fun openKeyboardSettings(context: Context) {
 private fun ReadingQuizRunning(
     quiz: QuizState,
     onReadingResult: (Boolean) -> Unit,
+    onReadingMistake: () -> Unit,
     onAdvance: () -> Unit,
     onBack: () -> Unit,
     onClose: () -> Unit,
@@ -884,6 +894,9 @@ private fun ReadingQuizRunning(
         if (correct) view.confirmHaptic() else view.rejectHaptic()
         onReadingResult(correct)
     }
+    fun readingAnswered() {
+        if (!needMeaning) finish() else if (romajiOk == false) onReadingMistake()
+    }
 
     // Typing ergonomics, mirroring the reading flashcard: the answer field and
     // its action share ONE bottom row, the soft keyboard stays open across
@@ -917,7 +930,7 @@ private fun ReadingQuizRunning(
                 } else {
                     RomajiMatch.matches(typed, readingAnswer)
                 }
-                if (!needMeaning) finish()
+                readingAnswered()
             }
             else -> onAdvance() // empty field acts as Skip
         }
@@ -1177,7 +1190,7 @@ private fun ReadingQuizRunning(
                         onSelect = { option ->
                             pickedReading = option
                             romajiOk = option == correctOption
-                            if (!needMeaning) finish()
+                            readingAnswered()
                         },
                         optionContent = { option ->
                             AutoShrinkText(
@@ -1480,12 +1493,16 @@ private fun QuizCountSection(
     }
 }
 
-/** "Timer": off, stopwatch or countdown, with the time limit under a countdown. */
+/**
+ * "Timer": off, stopwatch or countdown, with the time limit under a countdown,
+ * and the [bestTime] if this exact setup has one.
+ */
 @Composable
 private fun QuizTimerSection(
     quiz: QuizState,
     onSetTimerMode: (QuizTimerMode) -> Unit,
     onSetTimeLimit: (Int) -> Unit,
+    bestTime: Long?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(text = "Timer", style = MaterialTheme.typography.titleSmall)
@@ -1531,6 +1548,9 @@ private fun QuizTimerSection(
                     descriptions = TIME_SHORTCUTS.map { it.spoken },
                 )
             }
+        }
+        if (bestTime != null) {
+            Text(text = bestTimeLabel(bestTime), style = MaterialTheme.typography.titleSmall)
         }
     }
 }

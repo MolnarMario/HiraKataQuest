@@ -12,6 +12,22 @@ listed newest-first by milestone. Detailed provenance lives in
 
 ## [Unreleased]
 
+### 2027-01-01: Today's 10 and best times
+
+#### Added
+- **Today's 10.** A button above the Library's tabs starts a quiz on ten kana or
+  words with one tap, in Reading and in Writing. It picks the ones you score
+  lowest on and the ones you haven't practised for longest, then new ones. "Quiz
+  again" brings another ten.
+- **Best times.** A matching quiz, or a reading quiz with a stopwatch or a
+  countdown, keeps your fastest time if you got everything right. Each kind of
+  quiz has its own best, shown on the setup card and at the end. A matching quiz
+  without a timer now shows its total time at the end too.
+
+#### Changed
+- In a reading quiz the stopwatch stops at your last answer, as the countdown
+  already did, so reading the answer no longer adds to your time.
+
 ### 2026-08-02 — 0.4.0: A real vocabulary, kanji reference, and honest scores
 
 #### Added

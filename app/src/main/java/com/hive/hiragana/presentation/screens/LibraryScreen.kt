@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -101,6 +102,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -311,6 +313,7 @@ fun LibraryScreen(
     onPracticeCharacter: (HiraganaCharacter) -> Unit,
     onPracticeWord: (VocabularyWord) -> Unit,
     onStartQuiz: () -> Unit,
+    onStartTodaysTen: () -> Unit = {},
     onClose: () -> Unit,
     isGridView: Boolean = false,
     onSetGridView: (Boolean) -> Unit = {},
@@ -690,6 +693,19 @@ fun LibraryScreen(
                 },
             )
 
+            // Above all three tabs, so they never move. Search takes its room.
+            if (!searching) {
+                val words = selectedTab == 1
+                TodaysTenRow(
+                    words = words,
+                    nothingPracticed = remember(words, scriptWords, scriptCharacters, scoreStats) {
+                        if (words) scriptWords.none { it.kana in scoreStats }
+                        else scriptCharacters.none { it.character in scoreStats }
+                    },
+                    onClick = onStartTodaysTen,
+                )
+            }
+
             // A full-width TabRow (equal thirds spanning the whole width) — a
             // ScrollableTabRow content-sizes its tabs and left-aligns them, so on
             // wider screens (e.g. the Pixel 7) the three tabs bunched at the left
@@ -1014,6 +1030,42 @@ fun LibraryScreen(
                 },
                 onDismiss = { showNameDialog = false; onClearSave() },
             )
+        }
+    }
+}
+
+/** The line under "Today's 10". */
+internal fun todaysTenHint(words: Boolean, nothingPracticed: Boolean): String {
+    val noun = if (words) "words" else "kana"
+    return if (nothingPracticed) "Start with your first 10 $noun" else "Your weakest and longest unpracticed $noun"
+}
+
+/** Starts the Today's 10 quiz with one tap. */
+@Composable
+private fun TodaysTenRow(words: Boolean, nothingPracticed: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)
+            .semantics { role = Role.Button },
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "Today's 10", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = todaysTenHint(words, nothingPracticed),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Icon(imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
         }
     }
 }

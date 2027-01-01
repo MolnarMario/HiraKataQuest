@@ -31,6 +31,7 @@ import com.hive.hiragana.domain.model.PracticeSet
 import com.hive.hiragana.domain.model.PracticeSetType
 import com.hive.hiragana.domain.repository.CharacterRepository
 import com.hive.hiragana.domain.repository.HandwritingRecognizer
+import com.hive.hiragana.domain.repository.PersonalBestRepository
 import com.hive.hiragana.domain.repository.PracticeRepository
 import com.hive.hiragana.domain.repository.PracticeSetRepository
 import com.hive.hiragana.domain.repository.RecognizerStrokePoint
@@ -158,6 +159,7 @@ class PracticeViewModelTest {
         words: List<VocabularyWord> = emptyList(),
         ttsPlayer: PronunciationPlayer = FakePronunciationPlayer(),
         readingProgressRepository: ReadingProgressRepository = FakeReadingProgressRepository(),
+        bests: FakePersonalBestRepository = FakePersonalBestRepository(),
     ) = PracticeViewModel(
         characterRepository = FakeCharacterRepository(characters),
         practiceRepository = practiceRepository,
@@ -165,6 +167,7 @@ class PracticeViewModelTest {
         settingsRepository = settings,
         practiceSetRepository = practiceSetRepository,
         readingProgressRepository = readingProgressRepository,
+        personalBestRepository = bests,
         handwritingRecognizer = recognizer,
         ttsPlayer = ttsPlayer,
         appUpdater = updater,
@@ -2599,6 +2602,363 @@ class PracticeViewModelTest {
         assertFalse(vm.uiState.value.isLibraryOpen)
     }
 
+    // ---- Today's 10 -------------------------------------------------------
+
+    private val fortyKana = "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらり"
+        .mapIndexed { i, glyph -> character("t$i", "$glyph", i + 1) }
+
+    private val firstTen = fortyKana.take(10).map { it.character }.toSet()
+
+    private val PracticeViewModel.asked get() = quiz.items.map { it.answer }.toSet()
+
+    /** A Library in [mode] on tab [section], with forty kana and a word for each of them. */
+    private fun kotlinx.coroutines.test.TestScope.tenLibrary(
+        mode: AppMode = AppMode.READING,
+        section: Int = 0,
+        reading: FakeReadingProgressRepository = FakeReadingProgressRepository(),
+        writing: FakePracticeRepository = FakePracticeRepository(),
+        bests: FakePersonalBestRepository = FakePersonalBestRepository(),
+    ): PracticeViewModel {
+        val vm = buildViewModel(
+            characters = fortyKana, words = fortyKana.map { VocabularyWord.fromKana("あ${it.character}", "means ${it.id}") },
+            readingProgressRepository = reading, practiceRepository = writing, bests = bests,
+        )
+        runCurrent()
+        vm.setAppMode(mode)
+        vm.setLibrarySection(section)
+        runCurrent()
+        return vm
+    }
+
+    private fun PracticeViewModel.answerAll() = repeat(quiz.items.size) { readingResult(true); quizAdvance() }
+
+    @Test
+    fun `today's 10 opens running in both tracks, for kana and words`() = runTest(dispatcher) {
+        for (mode in AppMode.entries) for (section in 0..2) {
+            val vm = tenLibrary(mode, section)
+            vm.startTodaysTen()
+            vm.startTodaysTen()
+            runCurrent()
+            val quiz = vm.quiz
+            val words = section == 1
+            assertEquals(QuizStage.RUNNING, quiz.stage)
+            assertEquals(1L, quiz.runId)
+            assertEquals(if (mode == AppMode.READING) QuizKind.READING else QuizKind.WRITING, quiz.kind)
+            assertEquals(QuizTimerMode.OFF, quiz.timerMode)
+            assertEquals(ReadingAnswerStyle.CHOICE, quiz.readingAnswerStyle)
+            assertEquals(ReadingDirection.KANA_TO_ROMAJI, quiz.readingDirection)
+            assertFalse(quiz.readingTestMeaning)
+            assertEquals(if (words) firstTen.map { "あ$it" }.toSet() else firstTen, vm.asked)
+            if (mode == AppMode.READING) assertEquals(40, quiz.options.readings.size)
+            vm.closeQuiz()
+            assertEquals(section, vm.uiState.value.librarySection)
+            assertFalse(vm.uiState.value.pendingOpenSetsManager)
+        }
+    }
+
+    @Test
+    fun `finished items make room in the next mix without a restart`() = runTest(dispatcher) {
+        val reading = FakeReadingProgressRepository()
+        val vm = tenLibrary(reading = reading)
+        vm.startTodaysTen()
+        runCurrent()
+        vm.answerAll()
+        assertEquals(QuizStage.SUMMARY, vm.quiz.stage)
+        runCurrent()
+        vm.closeQuiz()
+        vm.startTodaysTen()
+        runCurrent()
+        assertEquals(fortyKana.drop(10).take(10).map { it.character }.toSet(), vm.asked)
+        vm.closeQuiz()
+
+        // The same in writing, where scored rows carry the date.
+        val writer = tenLibrary(AppMode.WRITING)
+        writer.startTodaysTen()
+        runCurrent()
+        repeat(10) { writer.quizSubmit(inkSession(), cell()); runCurrent(); writer.quizAdvance() }
+        writer.closeQuiz()
+        writer.startTodaysTen()
+        runCurrent()
+        assertEquals(fortyKana.drop(10).take(10).map { it.character }.toSet(), writer.asked)
+    }
+
+    @Test
+    fun `quiz again brings a new mix even if nothing was saved, also after a retake`() = runTest(dispatcher) {
+        val vm = tenLibrary()
+        vm.startTodaysTen()
+        runCurrent()
+        vm.readingResult(true)
+        repeat(10) { vm.quizAdvance() } // nine skipped
+        vm.retryWrong()
+        assertTrue(vm.quiz.retake && vm.quiz.todaysTen)
+        assertEquals(9, vm.quiz.items.size)
+        repeat(9) { vm.quizAdvance() }
+        vm.startQuiz()
+        vm.startQuiz()
+        runCurrent()
+        assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+        assertEquals(3L, vm.quiz.runId)
+        assertFalse(vm.quiz.retake)
+        assertEquals(fortyKana.drop(10).take(10).map { it.character }.toSet(), vm.asked)
+    }
+
+    @Test
+    fun `weak items come first and a failed read only loses the dates`() = runTest(dispatcher) {
+        fun progress(i: Int, right: Int) = ReadingProgress(fortyKana[i].character, 10, right, 0, 0)
+        val reading = FakeReadingProgressRepository((20..26).map { progress(it, it - 20) })
+        for (fail in listOf(false, true)) {
+            reading.readsFail = fail
+            // Two of the weakest were answered today, which only the dates tell.
+            for (i in 20..21) reading.dates[fortyKana[i].character] = fixedClock.millis()
+            val vm = tenLibrary(reading = reading)
+            vm.startTodaysTen()
+            runCurrent()
+            val seen = if (fail) 20..26 else 22..26
+            val new = 10 - seen.count()
+            assertEquals((seen + (0 until new)).map { fortyKana[it].character }.toSet(), vm.asked)
+            assertNull(vm.uiState.value.storageError)
+        }
+    }
+
+    @Test
+    fun `leaving before today's 10 has opened cancels it`() = runTest(dispatcher) {
+        val leave = listOf<(PracticeViewModel) -> Unit>(
+            { it.setLibrarySection(1); runCurrent(); it.setLibrarySection(0) },
+            { it.setAppMode(AppMode.WRITING); runCurrent(); it.setAppMode(AppMode.READING) },
+            { it.goToOpening(); runCurrent(); it.setAppMode(AppMode.READING) },
+            { it.openReadingFlashcardsForCharacter(fortyKana[0]); runCurrent(); it.closeReadingFlashcards() },
+            { it.openQuiz(kind = QuizKind.READING); runCurrent(); it.closeQuiz() },
+        )
+        for (go in leave) {
+            val reading = FakeReadingProgressRepository()
+            val vm = tenLibrary(reading = reading)
+            val gate = CompletableDeferred<Unit>()
+            reading.gate = gate
+            vm.startTodaysTen()
+            runCurrent()
+            vm.startTodaysTen() // does nothing meanwhile
+            go(vm)
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(1, reading.reads)
+            assertNull(vm.uiState.value.quiz)
+            // And it can be started again.
+            vm.startTodaysTen()
+            runCurrent()
+            assertEquals(QuizStage.RUNNING, vm.quiz.stage)
+        }
+
+        // Closing the summary while "Quiz again" works out its mix.
+        val reading = FakeReadingProgressRepository()
+        val vm = tenLibrary(reading = reading)
+        vm.startTodaysTen()
+        runCurrent()
+        vm.answerAll()
+        reading.gate = CompletableDeferred()
+        vm.startQuiz()
+        runCurrent()
+        vm.closeQuiz()
+        reading.gate!!.complete(Unit)
+        runCurrent()
+        assertNull(vm.uiState.value.quiz)
+    }
+
+    @Test
+    fun `today's 10 needs the library`() = runTest(dispatcher) {
+        val vm = tenLibrary(AppMode.WRITING)
+        vm.practiceCharacter(fortyKana[0])
+        vm.startTodaysTen()
+        vm.goToOpening()
+        vm.startTodaysTen()
+        runCurrent()
+        assertNull(vm.uiState.value.quiz)
+    }
+
+    // ---- personal bests ---------------------------------------------------
+
+    /** A reading quiz over [items] kana, set up by [setUp] and started. */
+    private fun kotlinx.coroutines.test.TestScope.bestQuiz(
+        bests: FakePersonalBestRepository,
+        items: Int = 3,
+        setUp: PracticeViewModel.() -> Unit = { setTimerMode(QuizTimerMode.STOPWATCH) },
+    ): PracticeViewModel {
+        val vm = tenLibrary(bests = bests)
+        vm.openQuiz(kind = QuizKind.READING)
+        vm.setQuizCount(items)
+        vm.setUp()
+        vm.startQuiz()
+        runCurrent()
+        return vm
+    }
+
+    @Test
+    fun `a clean run saves its best once and stopwatch and countdown share it`() = runTest(dispatcher) {
+        val bests = FakePersonalBestRepository()
+        val vm = bestQuiz(bests)
+        repeat(3) { pass(2_000); vm.readingResult(true); pass(500); if (it < 2) vm.quizAdvance() }
+        pass(60_000) // reading the last answer costs nothing
+        assertTrue(bests.offered.isEmpty())
+        vm.quizAdvance()
+        vm.quizAdvance()
+        runCurrent()
+        assertEquals(7_000L, vm.quiz.elapsedMillis)
+        assertEquals(listOf(7_000L), bests.offered)
+        assertNull(vm.quiz.bestResult!!.previous)
+        assertTrue(vm.quiz.bestResult!!.isNew)
+
+        // The setup card follows every change.
+        fun shown() = vm.uiState.value.bestTimeFor(vm.quiz)
+        vm.openQuiz(kind = QuizKind.READING)
+        vm.setQuizCount(3)
+        assertNull(shown()) // no clock
+        vm.setTimerMode(QuizTimerMode.COUNTDOWN)
+        assertEquals(7_000L, shown())
+        vm.setReadingTestMeaning(true) // kana have none
+        assertEquals(7_000L, shown())
+        vm.setQuizCount(4)
+        assertNull(shown())
+        vm.setQuizCount(3)
+        vm.setReadingDirection(ReadingDirection.ROMAJI_TO_KANA)
+        assertNull(shown())
+        vm.setReadingDirection(ReadingDirection.KANA_TO_ROMAJI)
+        vm.setReadingAnswerStyle(ReadingAnswerStyle.MATCH)
+        assertNull(shown())
+        vm.setReadingAnswerStyle(ReadingAnswerStyle.CHOICE)
+        vm.startQuiz()
+        repeat(3) { pass(2_000); vm.readingResult(true); vm.quizAdvance() }
+        runCurrent()
+        assertEquals(listOf(7_000L, 6_000L), bests.offered)
+        assertEquals(7_000L, vm.quiz.bestResult!!.previous)
+        assertEquals(6_000L, vm.uiState.value.bestTimeFor(vm.quiz))
+
+        // Just as fast again is no new best.
+        vm.startQuiz()
+        repeat(3) { pass(2_000); vm.readingResult(true); vm.quizAdvance() }
+        runCurrent()
+        assertFalse(vm.quiz.bestResult!!.isNew)
+    }
+
+    @Test
+    fun `mistakes, skips, timeouts and retakes never set a best`() = runTest(dispatcher) {
+        val bests = FakePersonalBestRepository()
+        // Corrected after going back, in full and halfway through a word.
+        for (mistake in listOf<PracticeViewModel.() -> Unit>({ readingResult(false) }, { readingMistake() })) {
+            val vm = bestQuiz(bests)
+            vm.readingResult(true)
+            vm.quizAdvance()
+            mistake(vm)
+            vm.quizAdvance()
+            vm.quizBack()
+            vm.readingResult(true)
+            vm.quizAdvance()
+            vm.readingResult(true)
+            vm.quizAdvance()
+            runCurrent()
+            assertEquals(QuizStage.SUMMARY, vm.quiz.stage)
+            assertEquals(3, vm.quiz.results.values.count { it == 100 })
+            assertNull(vm.quiz.bestResult)
+        }
+        val skipped = bestQuiz(bests)
+        skipped.quizAdvance()
+        repeat(2) { skipped.readingResult(true); skipped.quizAdvance() }
+        skipped.retryWrong()
+        skipped.answerAll() // a clean retake
+        runCurrent()
+        val late = bestQuiz(bests) { setTimerMode(QuizTimerMode.COUNTDOWN); setTimeLimit(15) }
+        repeat(2) { late.readingResult(true); late.quizAdvance() }
+        pass(15_000)
+        assertTrue(late.quiz.timedOut)
+        // Without a clock there is nothing to save either.
+        bestQuiz(bests) {}.run { answerAll(); runCurrent(); assertNull(quiz.elapsedMillis) }
+        assertTrue(bests.offered.isEmpty())
+    }
+
+    @Test
+    fun `both clocks leave out reading the last answer and go on for a skipped item`() = runTest(dispatcher) {
+        for (mode in listOf(QuizTimerMode.STOPWATCH, QuizTimerMode.COUNTDOWN)) {
+            val bests = FakePersonalBestRepository()
+            val vm = bestQuiz(bests, items = 2) { setTimerMode(mode); setTimeLimit(60) }
+            vm.quizAdvance()
+            pass(5_000)
+            vm.readingResult(true)
+            pass(30_000)
+            vm.quizBack()
+            pass(4_000)
+            vm.readingResult(true)
+            pass(30_000)
+            vm.quizBack() // nothing to go back to
+            vm.quizAdvance()
+            pass(30_000)
+            vm.quizAdvance()
+            runCurrent()
+            assertEquals(listOf(9_000L), bests.offered)
+        }
+    }
+
+    @Test
+    fun `matching is timed without a timer and a miss rules it out`() = runTest(dispatcher) {
+        val bests = FakePersonalBestRepository()
+        fun setUp(vm: PracticeViewModel) = vm.setReadingAnswerStyle(ReadingAnswerStyle.MATCH)
+        val vm = bestQuiz(bests) { setUp(this) }
+        repeat(3) { pass(1_000); vm.matchPair() }
+        assertTrue(bests.offered.isEmpty())
+        pass(600)
+        assertEquals(QuizStage.SUMMARY, vm.quiz.stage)
+        assertEquals(listOf(3_000L), bests.offered)
+        assertTrue(vm.quiz.bestResult!!.isNew)
+        vm.startQuiz()
+        vm.missPair()
+        pass(600)
+        repeat(3) { vm.matchPair() }
+        pass(600)
+        assertEquals(QuizStage.SUMMARY, vm.quiz.stage)
+        assertEquals(1, bests.offered.size)
+        assertNull(vm.quiz.bestResult)
+        assertEquals(3_000L, vm.uiState.value.bestTimeFor(vm.quiz))
+    }
+
+    @Test
+    fun `an edited set starts fresh and a renamed one keeps its best`() = runTest(dispatcher) {
+        val sets = FakePracticeSetRepository()
+        val id = sets.createSet("Two", PracticeSetType.CHARACTERS, Script.HIRAGANA, listOf("あ", "い"))
+        val vm = buildViewModel(practiceSetRepository = sets)
+        runCurrent()
+        vm.openQuiz(id, QuizKind.READING)
+        vm.setTimerMode(QuizTimerMode.STOPWATCH)
+        vm.startQuiz()
+        pass(1_000)
+        vm.answerAll()
+        runCurrent()
+        fun shown(): Long? {
+            vm.openQuiz(id, QuizKind.READING)
+            vm.setQuizCount(2)
+            vm.setTimerMode(QuizTimerMode.STOPWATCH)
+            return vm.uiState.value.bestTimeFor(vm.quiz)
+        }
+        sets.renameSet(id, "Pair")
+        runCurrent()
+        assertEquals(1_000L, shown())
+        sets.editSet(id, "Pair", listOf("あ", "い", "う"))
+        runCurrent()
+        assertNull(shown())
+    }
+
+    @Test
+    fun `a best that couldn't be saved can be retried and is shown only then`() = runTest(dispatcher) {
+        val bests = FakePersonalBestRepository().apply { failOnce = true }
+        val vm = bestQuiz(bests)
+        pass(3_000)
+        vm.answerAll()
+        runCurrent()
+        assertNull(vm.quiz.bestResult)
+        assertNotNull(vm.uiState.value.storageError)
+        vm.resolveStorageError(retry = true)
+        runCurrent()
+        assertTrue(vm.quiz.bestResult!!.isNew)
+        assertEquals(listOf(3_000L), bests.offered)
+    }
+
     private class FakeCharacterRepository(
         private val characters: List<HiraganaCharacter>,
     ) : CharacterRepository {
@@ -2611,6 +2971,8 @@ class PracticeViewModelTest {
         /** Preset per-glyph score summaries the VM's collector will publish. */
         private val summaries: List<CharacterScoreSummary> = emptyList(),
         var failOnce: Boolean = false,
+        /** Dates from before the test; [recorded] attempts come on top. */
+        private val dates: Map<String, Long> = emptyMap(),
     ) : PracticeRepository {
         /** Ids are 1-based row indices, mirroring Room's autoGenerate. */
         override suspend fun recordAttempts(attempts: List<PracticeAttempt>): List<Long> {
@@ -2634,6 +2996,7 @@ class PracticeViewModelTest {
         }
 
         override fun observeAttempts(): Flow<List<PracticeAttempt>> = emptyFlow()
+        override suspend fun lastPracticed() = dates + recorded.associate { it.character to it.createdAt }
         override fun observeScoreSummaries(): Flow<List<CharacterScoreSummary>> = flowOf(summaries)
     }
 
@@ -2801,11 +3164,44 @@ class PracticeViewModelTest {
         private val progress: List<ReadingProgress> = emptyList(),
     ) : ReadingProgressRepository {
         val recorded = mutableListOf<RecordedReading>()
+        val dates = mutableMapOf<String, Long>()
+        var readsFail = false
+        /** Holds back [lastPracticed] until completed. */
+        var gate: CompletableDeferred<Unit>? = null
+        var reads = 0
+
+        override suspend fun lastPracticed(): Map<String, Long> {
+            reads++
+            gate?.await()
+            if (readsFail) error("no dates")
+            return dates.toMap()
+        }
 
         override fun observe(): Flow<List<ReadingProgress>> = MutableStateFlow(progress)
 
-        override suspend fun record(itemKey: String, typed: Boolean, correct: Boolean) {
+        override suspend fun record(itemKey: String, typed: Boolean, correct: Boolean, answeredAt: Long) {
             recorded += RecordedReading(itemKey, typed, correct)
+            dates[itemKey] = answeredAt
+        }
+    }
+
+    private class FakePersonalBestRepository : PersonalBestRepository {
+        val times = MutableStateFlow<Map<String, Long>>(emptyMap())
+        /** Every time handed in, whether it was a new best or not. */
+        val offered = mutableListOf<Long>()
+        var failOnce = false
+
+        override fun observe(): Flow<Map<String, Long>> = times
+
+        override suspend fun record(setup: String, millis: Long, achievedAt: Long): Long? {
+            if (failOnce) {
+                failOnce = false
+                error("disk full")
+            }
+            offered += millis
+            val previous = times.value[setup]
+            if (previous == null || millis < previous) times.value += setup to millis
+            return previous
         }
     }
 

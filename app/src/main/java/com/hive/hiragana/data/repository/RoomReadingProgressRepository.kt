@@ -20,8 +20,11 @@ class RoomReadingProgressRepository(
     override fun observe(): Flow<List<ReadingProgress>> =
         dao.observeAll().map { rows -> rows.map(::toDomain) }
 
-    override suspend fun record(itemKey: String, typed: Boolean, correct: Boolean) {
-        dao.record(itemKey, typed, correct)
+    override suspend fun lastPracticed(): Map<String, Long> =
+        dao.lastPracticed().associate { it.key to it.at }
+
+    override suspend fun record(itemKey: String, typed: Boolean, correct: Boolean, answeredAt: Long) {
+        dao.record(itemKey, typed, correct, answeredAt)
     }
 
     private fun toDomain(e: ReadingProgressEntity) = ReadingProgress(

@@ -33,6 +33,9 @@ class RoomPracticeRepository(
     override fun observeAttempts(): Flow<List<PracticeAttempt>> =
         dao.observeAll().map { entities -> entities.map { it.toDomain() } }
 
+    override suspend fun lastPracticed(): Map<String, Long> =
+        dao.lastPracticed().associate { it.key to it.at }
+
     override fun observeScoreSummaries(): Flow<List<CharacterScoreSummary>> =
         dao.observeScoreStats().map { rows -> rows.map { it.toSummary() } }
 }

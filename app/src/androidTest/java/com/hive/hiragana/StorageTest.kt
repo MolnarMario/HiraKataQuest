@@ -9,8 +9,11 @@ import android.content.Context
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hive.hiragana.data.local.HiraganaDatabase
+import com.hive.hiragana.data.local.LastPracticed
+import com.hive.hiragana.data.local.PersonalBestEntity
 import com.hive.hiragana.data.local.PracticeAttemptEntity
 import com.hive.hiragana.data.local.PracticeSetEntity
+import com.hive.hiragana.data.local.ReadingProgressEntity
 import com.hive.hiragana.data.repository.RoomPracticeSetRepository
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
@@ -46,7 +49,7 @@ class StorageTest {
 
     @Test
     fun upgradeEachVersionAndPreserveRows() = runBlocking {
-        for (version in 1..7) {
+        for (version in 1..8) {
             val name = "upgrade-$version.db"
             context.deleteDatabase(name)
             if (version == 1) {
@@ -70,6 +73,12 @@ class StorageTest {
                             VALUES(1,'Set','CHARACTERS','hiragana',3)""")
                         execSQL("INSERT INTO practice_set_items VALUES (1,1,'い',1),(2,1,'あ',0)")
                     }
+                    if (version >= 5) execSQL("INSERT INTO reading_progress VALUES ('て',4,3,2,1)")
+                    if (version >= 8) {
+                        // Older versions get these two from the migration to v8.
+                        execSQL("INSERT INTO score_stats VALUES ('て',1,60,60,NULL,NULL,60,60)")
+                        execSQL("INSERT INTO seeded_sets VALUES ('hiragana/a')")
+                    }
                     close()
                 }
             }
@@ -79,6 +88,14 @@ class StorageTest {
                 val stats = dao.observeScoreStats().first()
                 if (version >= 3) assertEquals(60f, stats.single().avgDisplayed)
                 else assertTrue(stats.isEmpty())
+                val reading = db.readingProgressDao()
+                if (version >= 5) assertEquals(
+                    ReadingProgressEntity("て", 4, 3, 2, 1, lastAnsweredAt = 0), reading.observeAll().first().single(),
+                )
+                reading.record("て", typed = false, correct = true, answeredAt = 77)
+                assertEquals(listOf(LastPracticed("て", 77)), reading.lastPracticed())
+                assertEquals(listOf(LastPracticed("て", 1)), dao.lastPracticed())
+                assertNull(db.personalBestDao().record(PersonalBestEntity("setup", 41_000, 1)))
                 if (version >= 4) {
                     val sets = RoomPracticeSetRepository(db.practiceSetDao())
                     assertEquals(listOf("あ", "い"), sets.observeSets().first().single().members)
@@ -118,6 +135,44 @@ class StorageTest {
     }
 
     @Test
+    fun aBestTimeIsOnlyReplacedByAFasterOne() = runBlocking {
+        val name = "bests.db"
+        context.deleteDatabase(name)
+        HiraganaDatabase.build(context, name).use { db ->
+            val dao = db.personalBestDao()
+            assertNull(dao.record(PersonalBestEntity("a", 41_000, 1)))
+            assertEquals(41_000L, dao.record(PersonalBestEntity("a", 41_000, 2)))
+            assertEquals(41_000L, dao.record(PersonalBestEntity("a", 50_000, 3)))
+            assertNull(dao.record(PersonalBestEntity("b", 9_000, 4)))
+            assertEquals(41_000L, dao.record(PersonalBestEntity("a", 40_999, 5)))
+            assertEquals(
+                setOf(PersonalBestEntity("a", 40_999, 5), PersonalBestEntity("b", 9_000, 4)),
+                dao.observeAll().first().toSet(),
+            )
+        }
+    }
+
+    @Test
+    fun anAnswerWritesItsTallyAndDateTogether() = runBlocking {
+        val name = "answers.db"
+        context.deleteDatabase(name)
+        HiraganaDatabase.build(context, name).use { db ->
+            val dao = db.readingProgressDao()
+            dao.record("て", typed = true, correct = true, answeredAt = 50)
+            // A save that was retried late adds its answer but not an older date.
+            dao.record("て", typed = false, correct = false, answeredAt = 40)
+            val row = ReadingProgressEntity("て", 1, 0, 1, 1, lastAnsweredAt = 50)
+            assertEquals(row, dao.observeAll().first().single())
+            db.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER stop_read AFTER UPDATE ON reading_progress BEGIN SELECT RAISE(ABORT,'stop'); END",
+            )
+            assertTrue(runCatching { dao.record("て", typed = true, correct = true, answeredAt = 90) }.isFailure)
+            assertTrue(runCatching { dao.record("あ", typed = true, correct = true, answeredAt = 90) }.isFailure)
+            assertEquals(row, dao.observeAll().first().single())
+        }
+    }
+
+    @Test
     fun failuresRollbackAnswersEditsAndSeedMarkers() = runBlocking {
         val name = "rollback.db"
         context.deleteDatabase(name)
@@ -151,7 +206,7 @@ class StorageTest {
             assertEquals("katakana", sets.observeSetsWithItems().first().single().set.script)
             sql.execSQL("""CREATE TRIGGER stop_read BEFORE UPDATE ON reading_progress
                 BEGIN SELECT RAISE(ABORT,'stop'); END""")
-            assertTrue(runCatching { db.readingProgressDao().record("て", true, true) }.isFailure)
+            assertTrue(runCatching { db.readingProgressDao().record("て", true, true, 1) }.isFailure)
             assertTrue(db.readingProgressDao().observeAll().first().isEmpty())
         }
     }

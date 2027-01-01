@@ -57,6 +57,7 @@ import com.hive.hiragana.domain.audio.VoiceStatus
 import com.hive.hiragana.presentation.viewmodels.QuizKind
 import com.hive.hiragana.presentation.viewmodels.QuizStage
 import com.hive.hiragana.presentation.viewmodels.SessionPhase
+import com.hive.hiragana.presentation.viewmodels.bestTimeFor
 import com.hive.hiragana.domain.scoring.ScoringMode
 import com.hive.hiragana.drawing.canvas.CanvasState
 import com.hive.hiragana.presentation.components.CharacterGuidePanel
@@ -329,6 +330,7 @@ fun PracticeScreen(
                     characterForm = CharacterForm.HANDWRITTEN,
                     glyphStrokesFor = uiState::ghostStrokesFor,
                     onReadingResult = viewModel::readingResult,
+                    onReadingMistake = viewModel::readingMistake,
                     onMatchTap = { side, slot -> onMatchTried(viewModel.matchTap(side, slot)) },
                     onSetAnswerStyle = viewModel::setReadingAnswerStyle,
                     onSetReadingDirection = viewModel::setReadingDirection,
@@ -339,6 +341,7 @@ fun PracticeScreen(
                     onSetShowStrokeDemo = viewModel::setShowStrokeDemo,
                     onSetTimerMode = viewModel::setTimerMode,
                     onSetTimeLimit = viewModel::setTimeLimit,
+                    bestTime = uiState.bestTimeFor(quiz),
                     unitCharactersFor = uiState::unitCharacters,
                     mnemonicsEnabled = uiState.mnemonicsEnabled,
                     kanjiHintsEnabled = uiState.kanjiHintsEnabled,
@@ -417,6 +420,7 @@ fun PracticeScreen(
                             },
                         )
                     },
+                    onStartTodaysTen = viewModel::startTodaysTen,
                     onClose = viewModel::goToOpening,
                     isGridView = uiState.isLibraryGridView,
                     onSetGridView = viewModel::setLibraryGridView,
