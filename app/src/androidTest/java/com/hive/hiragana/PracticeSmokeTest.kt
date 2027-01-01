@@ -220,7 +220,9 @@ class PracticeSmokeTest {
             ui.onNodeWithText("Read 1/10").assertIsDisplayed()
             ui.runOnIdle { repeat(10) { vm.readingResult(true); vm.quizAdvance() } }
             ui.onNodeWithText("Today's 10 complete").assertIsDisplayed()
-            ui.onNodeWithText("Quiz again").performScrollTo().performClick()
+            // A lazy list: on a short screen the button below ten rows doesn't exist yet.
+            ui.onNode(hasScrollAction()).performScrollToNode(hasText("Quiz again"))
+            ui.onNodeWithText("Quiz again").performClick()
             ui.waitUntil(5_000) { vm.uiState.value.quiz?.stage == QuizStage.RUNNING }
             assertTrue(vm.uiState.value.quiz!!.items.none { it.answer in first })
             ui.runOnIdle { vm.closeQuiz() }
