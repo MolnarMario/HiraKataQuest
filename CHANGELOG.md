@@ -37,6 +37,15 @@ listed newest-first by milestone. Detailed provenance lives in
 - In a reading quiz the stopwatch stops at your last answer, as the countdown
   already did, so reading the answer no longer adds to your time.
 
+### 2027-01-01 — Kana of the day
+
+#### Added
+- **A "Kana of the day" home screen widget.** It shows one kana a day from the
+  script and kana groups you picked in the Library, each once before any
+  repeats. Tap it to open that kana for writing. A running quiz or an unsaved
+  set selection asks first. It follows your Appearance setting. Add it from the
+  phone's widget list or with "Add home screen widget" in Options.
+
 ### 2026-08-02 — 0.4.0: A real vocabulary, kanji reference, and honest scores
 
 #### Added

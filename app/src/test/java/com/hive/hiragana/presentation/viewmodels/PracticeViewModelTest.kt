@@ -160,8 +160,9 @@ class PracticeViewModelTest {
         ttsPlayer: PronunciationPlayer = FakePronunciationPlayer(),
         readingProgressRepository: ReadingProgressRepository = FakeReadingProgressRepository(),
         bests: FakePersonalBestRepository = FakePersonalBestRepository(),
+        characterRepository: CharacterRepository = FakeCharacterRepository(characters),
     ) = PracticeViewModel(
-        characterRepository = FakeCharacterRepository(characters),
+        characterRepository = characterRepository,
         practiceRepository = practiceRepository,
         vocabularyRepository = FakeVocabularyRepository(words),
         settingsRepository = settings,
@@ -1439,6 +1440,164 @@ class PracticeViewModelTest {
         val wordRow = practice.recorded.firstOrNull { it.character == "あい" }
         assertNotNull("no word-level row for あい", wordRow)
         assertNotNull(wordRow!!.formScore)
+    }
+
+    // ---- home screen widget ----------------------------------------------
+
+    /** Base い plus the opt-in が and a katakana. */
+    private fun widgetDeck() = deck() + character("ga", "が", 47) +
+        character("kata_a", "ア", 101).copy(script = Script.KATAKANA)
+
+    private fun PracticeViewModel.shownKana() = uiState.value.let { state ->
+        if (state.appMode == AppMode.WRITING && state.quiz == null && state.readingFlashcard == null &&
+            !state.isLibraryOpen && !state.isLoading
+        ) state.currentCharacter?.character else null
+    }
+
+    @Test
+    fun `a kana from the widget waits for the library to load`() = runTest(dispatcher) {
+        val settings = FakeSettingsRepository()
+        val vm = buildViewModel(settings = settings)
+        vm.requestKana("い")
+        assertNull(vm.shownKana())
+        advanceUntilIdle()
+
+        assertEquals("い", vm.shownKana())
+        assertEquals(AppMode.WRITING, settings.getAppMode())
+        assertNull(vm.uiState.value.kanaRequest)
+        // Next goes on through the normal deck, Back goes to the Library.
+        vm.advanceToNextCharacter()
+        assertEquals("あ", vm.shownKana())
+        vm.openLibrary()
+        assertTrue(vm.uiState.value.isLibraryShowing)
+    }
+
+    @Test
+    fun `a kana from the widget opens after a failed load and Retry`() = runTest(dispatcher) {
+        var broken = true
+        val vm = buildViewModel(
+            characterRepository = object : CharacterRepository {
+                override suspend fun getCharacters() = if (broken) throw java.io.IOException() else deck()
+            },
+        )
+        vm.requestKana("い")
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.errorMessage)
+        assertNotNull(vm.uiState.value.kanaRequest)
+
+        broken = false
+        vm.retrySession()
+        advanceUntilIdle()
+        assertEquals("い", vm.shownKana())
+    }
+
+    @Test
+    fun `a kana from the widget asks before it ends a running quiz`() = runTest(dispatcher) {
+        for (kind in QuizKind.entries) {
+            val vm = buildViewModel()
+            advanceUntilIdle()
+            vm.setAppMode(if (kind == QuizKind.READING) AppMode.READING else AppMode.WRITING)
+            vm.openQuiz(kind = kind)
+            vm.startQuiz()
+            val quiz = vm.uiState.value.quiz
+            val clearKey = vm.uiState.value.canvasClearKey
+
+            vm.requestKana("い")
+            assertTrue(vm.uiState.value.kanaRequest!!.askToExitQuiz)
+            vm.dropKanaRequest()
+            assertEquals(quiz, vm.uiState.value.quiz)
+            assertEquals(clearKey, vm.uiState.value.canvasClearKey)
+            assertNull(vm.uiState.value.kanaRequest)
+
+            vm.requestKana("い")
+            vm.openRequestedKana()
+            assertEquals("い", vm.shownKana())
+        }
+    }
+
+    @Test
+    fun `the exit question stays when the countdown ends the quiz meanwhile`() = runTest(dispatcher) {
+        val vm = buildViewModel()
+        advanceUntilIdle()
+        vm.openQuiz(kind = QuizKind.READING)
+        vm.setTimerMode(QuizTimerMode.COUNTDOWN)
+        vm.startQuiz()
+        vm.requestKana("い")
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.quiz!!.timedOut)
+        assertNotNull(vm.uiState.value.kanaRequest)
+        vm.dropKanaRequest()
+        assertEquals(QuizStage.SUMMARY, vm.uiState.value.quiz?.stage)
+    }
+
+    @Test
+    fun `a kana from the widget closes everything else without asking`() = runTest(dispatcher) {
+        val vm = buildViewModel()
+        advanceUntilIdle()
+
+        vm.requestKana("い") // from the opening screen
+        assertEquals("い", vm.shownKana())
+
+        vm.openQuiz() // setup card
+        vm.requestKana("あ")
+        assertEquals("あ", vm.shownKana())
+
+        vm.openQuiz()
+        vm.startQuiz()
+        repeat(2) { vm.quizAdvance() }
+        assertEquals(QuizStage.SUMMARY, vm.uiState.value.quiz?.stage)
+        vm.requestKana("い")
+        assertEquals("い", vm.shownKana())
+
+        vm.setAppMode(AppMode.READING)
+        vm.openReadingFlashcardsForCharacter(deck().first())
+        vm.requestKana("い")
+        assertEquals("い", vm.shownKana())
+
+        val opens = vm.uiState.value.widgetOpens
+        vm.requestKana("あ") // from another kana's sheet
+        assertEquals("あ", vm.shownKana())
+        assertEquals(opens + 1, vm.uiState.value.widgetOpens)
+    }
+
+    /** Only the Library knows about an unsaved set selection, so it answers. */
+    @Test
+    fun `the library decides about a kana from the widget`() = runTest(dispatcher) {
+        for (mode in AppMode.entries) {
+            val vm = buildViewModel()
+            advanceUntilIdle()
+            vm.setAppMode(mode)
+            assertTrue(vm.uiState.value.isLibraryShowing)
+            vm.requestKana("い")
+            assertNotNull(vm.uiState.value.kanaRequest)
+            assertTrue(vm.uiState.value.isLibraryShowing)
+
+            vm.openRequestedKana()
+            assertEquals("い", vm.shownKana())
+        }
+    }
+
+    @Test
+    fun `a kana that left the scope opens alone, never another one`() = runTest(dispatcher) {
+        for (glyph in listOf("が", "ア")) {
+            val vm = buildViewModel(characters = widgetDeck())
+            vm.requestKana(glyph)
+            advanceUntilIdle()
+            assertEquals(glyph, vm.shownKana())
+            vm.advanceToNextCharacter()
+            assertEquals(glyph, vm.shownKana())
+            assertEquals(Script.HIRAGANA, vm.uiState.value.activeScript)
+        }
+    }
+
+    @Test
+    fun `a kana the app doesn't know changes nothing`() = runTest(dispatcher) {
+        val vm = buildViewModel()
+        advanceUntilIdle()
+        vm.requestKana("漢")
+        assertNull(vm.uiState.value.appMode)
+        assertNull(vm.uiState.value.kanaRequest)
     }
 
     // ---- fakes -----------------------------------------------------------

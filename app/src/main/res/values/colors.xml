@@ -4,4 +4,20 @@
          background so every device mask (circle, rounded square, squircle…) crops
          to solid red with no floating shape. -->
     <color name="ic_launcher_background">#FFBC002D</color>
+
+    <!-- Home screen widget. Same values as presentation/theme/Color.kt, which a
+         widget layout can't read (KanaWidgetColorsTest keeps them equal). The
+         names without a suffix follow the phone's dark mode (values-night). -->
+    <color name="widget_card_light">#FFFFFFFF</color>
+    <color name="widget_caption_light">#FF4D515B</color>
+    <color name="widget_kana_light">#FFBC002D</color>
+    <color name="widget_reading_light">#FF1D1B20</color>
+    <color name="widget_card_dark">#FF131214</color>
+    <color name="widget_caption_dark">#FFCDC6C9</color>
+    <color name="widget_kana_dark">#FFFF4D4D</color>
+    <color name="widget_reading_dark">#FFE8E4E6</color>
+    <color name="widget_card">@color/widget_card_light</color>
+    <color name="widget_caption">@color/widget_caption_light</color>
+    <color name="widget_kana">@color/widget_kana_light</color>
+    <color name="widget_reading">@color/widget_reading_light</color>
 </resources>

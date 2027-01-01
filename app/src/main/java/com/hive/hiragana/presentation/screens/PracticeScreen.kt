@@ -33,6 +33,7 @@ import com.hive.hiragana.domain.update.UpdateState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -483,6 +484,9 @@ fun PracticeScreen(
                     onSetsSortSelected = viewModel::setSetsSort,
                     openSetsManagerSignal = uiState.pendingOpenSetsManager,
                     onConsumeOpenSetsManager = viewModel::consumeOpenSetsManager,
+                    leaveRequested = uiState.kanaRequest != null,
+                    onLeave = viewModel::openRequestedKana,
+                    onStay = viewModel::dropKanaRequest,
                     onSpeak = viewModel::speakTts,
                     ttsStatus = uiState.ttsStatus,
                 )
@@ -492,13 +496,25 @@ fun PracticeScreen(
                 // Free practice is a "detail" screen: hardware Back returns to
                 // the Library rather than exiting the app.
                 BackHandler { viewModel.openLibrary() }
-                PracticeContent(
-                    uiState = uiState,
-                    canvasState = canvasState,
-                    viewModel = viewModel,
-                )
+                key(uiState.widgetOpens) {
+                    PracticeContent(
+                        uiState = uiState,
+                        canvasState = canvasState,
+                        viewModel = viewModel,
+                    )
+                }
             }
         }
+
+            // The widget was tapped during a quiz. Stays up until answered, also
+            // when the countdown ends the quiz meanwhile.
+            if (uiState.kanaRequest?.askToExitQuiz == true) {
+                if (uiState.quiz?.kind == QuizKind.READING) {
+                    ExitReadingQuizDialog(viewModel::dropKanaRequest, viewModel::openRequestedKana)
+                } else {
+                    ExitWritingQuizDialog(viewModel::dropKanaRequest, viewModel::openRequestedKana)
+                }
+            }
 
             // Update-available overlay — a Dialog window, so it floats over any
             // branch above (incl. the opening/home screen where it usually appears).
@@ -531,12 +547,12 @@ private enum class Route { LOADING, ERROR, OPENING, QUIZ, FLASHCARDS, LIBRARY, P
 
 private val PracticeUiState.route: Route
     get() = when {
-        isLoading && appMode != null -> Route.LOADING
+        isLoading && (appMode != null || kanaRequest != null) -> Route.LOADING
         errorMessage != null -> Route.ERROR
         appMode == null -> Route.OPENING
         quiz != null -> Route.QUIZ
         readingFlashcard != null -> Route.FLASHCARDS
-        appMode == AppMode.READING || isLibraryOpen -> Route.LIBRARY
+        isLibraryShowing -> Route.LIBRARY
         else -> Route.PRACTICE
     }
 

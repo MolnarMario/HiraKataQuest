@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The widget with the colors of a fixed Light or Dark appearance. A second
+         id for the same file: see KanaWidget.views. -->
+    <item name="kana_widget_fixed" type="layout">@layout/kana_widget</item>
+</resources>

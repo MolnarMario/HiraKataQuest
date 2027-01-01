@@ -1253,13 +1253,25 @@ private fun ReadingQuizRunning(
 
 /** Asks before a running reading quiz is left. */
 @Composable
-internal fun ExitReadingQuizDialog(onDismiss: () -> Unit, onExit: () -> Unit) {
+internal fun ExitReadingQuizDialog(onDismiss: () -> Unit, onExit: () -> Unit) =
+    ExitQuizDialog("Your answered items are saved.", onDismiss, onExit)
+
+/** Asks before a running writing quiz is left. */
+@Composable
+internal fun ExitWritingQuizDialog(onDismiss: () -> Unit, onExit: () -> Unit) =
+    ExitQuizDialog(
+        "Items you've already submitted are saved, but you'll leave the quiz.", onDismiss, onExit,
+    )
+
+@Composable
+private fun ExitQuizDialog(text: String, onDismiss: () -> Unit, onExit: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Exit quiz?") },
-        text = { Text("Your answered items are saved.") },
+        text = { Text(text) },
         confirmButton = {
-            TextButton(onClick = { onDismiss(); onExit() }) { Text("Exit") }
+            // Exit first: dismissing may drop what the learner is leaving for.
+            TextButton(onClick = { onExit(); onDismiss() }) { Text("Exit") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
@@ -1931,23 +1943,6 @@ private fun QuizRunning(
     }
 
     if (showExitConfirm) {
-        AlertDialog(
-            onDismissRequest = { showExitConfirm = false },
-            title = { Text("Exit quiz?") },
-            text = {
-                Text("Items you've already submitted are saved, but you'll leave the quiz.")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showExitConfirm = false
-                        onClose()
-                    },
-                ) { Text("Exit") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showExitConfirm = false }) { Text("Cancel") }
-            },
-        )
+        ExitWritingQuizDialog(onDismiss = { showExitConfirm = false }, onExit = onClose)
     }
 }

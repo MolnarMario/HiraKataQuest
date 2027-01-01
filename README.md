@@ -105,6 +105,8 @@ behind progress.
   with the 46 basics. Voiced (が), combined (きゃ) and extended (ファ, っ)
   kana are separate opt-ins. About 840 words ship with the app, including the
   common JLPT N5 vocabulary.
+- **A kana of the day on your home screen.** A widget shows one kana a day from
+  the kana you study. Tap it to write it. Add it from Options.
 
 ### Make it comfortable
 
