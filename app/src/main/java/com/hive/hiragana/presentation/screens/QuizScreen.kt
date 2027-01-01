@@ -73,6 +73,7 @@ import com.hive.hiragana.domain.audio.VoiceStatus
 import com.hive.hiragana.domain.matching.MatchSide
 import com.hive.hiragana.domain.model.CharacterForm
 import com.hive.hiragana.domain.model.HiraganaCharacter
+import com.hive.hiragana.domain.model.StrokeDefinition
 import com.hive.hiragana.domain.model.KanaAnswerMatch
 import com.hive.hiragana.domain.model.PracticeLayout
 import com.hive.hiragana.domain.model.PracticeSet
@@ -86,6 +87,7 @@ import com.hive.hiragana.domain.scoring.ScoringMode
 import com.hive.hiragana.domain.scoring.WordUnitScore
 import com.hive.hiragana.drawing.canvas.BrushEffect
 import com.hive.hiragana.drawing.canvas.CanvasState
+import com.hive.hiragana.drawing.replay.ReplayState
 import com.hive.hiragana.drawing.canvas.ONE_LINE_MAX
 import com.hive.hiragana.presentation.components.AnimatedStrokePreview
 import com.hive.hiragana.presentation.components.AnnounceVerdict
@@ -110,6 +112,7 @@ import com.hive.hiragana.presentation.components.SpecialKanaBadge
 import com.hive.hiragana.presentation.components.SpentOptionRows
 import com.hive.hiragana.presentation.components.StudyProgressBar
 import com.hive.hiragana.presentation.components.TitledPill
+import com.hive.hiragana.presentation.components.ReplayButton
 import com.hive.hiragana.presentation.components.TracingCanvas
 import com.hive.hiragana.presentation.components.WordAverageCard
 import com.hive.hiragana.presentation.components.WordCoachingList
@@ -192,8 +195,11 @@ fun QuizScreen(
     // (the quiz reveals the ghost only after Submit); PRINTED keeps the font.
     characterForm: CharacterForm = CharacterForm.PRINTED,
     glyphStrokesFor: (List<String>) -> List<List<String>> = { emptyList() },
+    correctStrokesFor: (List<String>) -> List<List<StrokeDefinition>>? = { null },
     // Reading-quiz callbacks (ignored by writing quizzes).
     onReadingResult: (Boolean) -> Unit = {},
+    // A word's reading was wrong and its meaning is still to come.
+    onReadingMistake: () -> Unit = {},
     onMatchTap: (MatchSide, Int) -> Unit = { _, _ -> },
     onSetAnswerStyle: (ReadingAnswerStyle) -> Unit = {},
     onSetReadingDirection: (ReadingDirection) -> Unit = {},
@@ -209,6 +215,8 @@ fun QuizScreen(
     onSetTimerMode: (QuizTimerMode) -> Unit = {},
     onSetTimeLimit: (Int) -> Unit = {},
     onSetTestMeaning: (Boolean) -> Unit = {},
+    // The best time in millis for the setup on the card, or the one just run.
+    bestTime: Long? = null,
     // Deck characters for a kana string's reading units — the reading quiz's
     // reveal card uses it for the "print differs" badge (handwritten strokes).
     unitCharactersFor: (String) -> List<HiraganaCharacter> = { emptyList() },
@@ -249,6 +257,7 @@ fun QuizScreen(
                 onSetShowStrokeDemo = onSetShowStrokeDemo,
                 onSetTimerMode = onSetTimerMode,
                 onSetTimeLimit = onSetTimeLimit,
+                bestTime = bestTime,
                 mnemonicsEnabled = mnemonicsEnabled,
             )
             QuizStage.RUNNING -> if (quiz.match != null) {
@@ -257,6 +266,7 @@ fun QuizScreen(
                 ReadingQuizRunning(
                     quiz = quiz,
                     onReadingResult = onReadingResult,
+                    onReadingMistake = onReadingMistake,
                     onAdvance = onAdvance,
                     onBack = onBack,
                     onClose = onClose,
@@ -287,6 +297,7 @@ fun QuizScreen(
                     brushEffect = brushEffect,
                     characterForm = characterForm,
                     glyphStrokesFor = glyphStrokesFor,
+                    correctStrokesFor = correctStrokesFor,
                     unitCharactersFor = unitCharactersFor,
                     mnemonicsEnabled = mnemonicsEnabled,
                     kanjiHintsEnabled = kanjiHintsEnabled,
@@ -303,6 +314,7 @@ fun QuizScreen(
                 onRetryWrong = onRetryWrong,
                 onRetryBelowScore = onRetryBelowScore,
                 onClose = onClose,
+                bestTime = bestTime,
                 onSpeak = onSpeak,
                 ttsStatus = ttsStatus,
                 unitCharactersFor = unitCharactersFor,
@@ -398,7 +410,7 @@ internal fun QuizTimerChip(
 private fun StopwatchChip(quiz: QuizState, modifier: Modifier) {
     val start = quiz.startedAtMillis ?: return
     val running = quiz.elapsedMillis == null
-    var now by remember { mutableLongStateOf(quiz.elapsedTime()) }
+    var now by remember(start) { mutableLongStateOf(quiz.elapsedTime()) }
     LaunchedEffect(running, start) {
         while (running) {
             now = quiz.elapsedTime()
@@ -486,6 +498,7 @@ private fun QuizSetup(
     onSetShowStrokeDemo: (Boolean) -> Unit = {},
     onSetTimerMode: (QuizTimerMode) -> Unit = {},
     onSetTimeLimit: (Int) -> Unit = {},
+    bestTime: Long? = null,
     mnemonicsEnabled: Boolean = true,
 ) {
     val selectedSet = practiceSets.firstOrNull { it.id == quiz.selectedSetId }
@@ -578,6 +591,7 @@ private fun QuizSetup(
                         quiz = quiz,
                         onSetTimerMode = onSetTimerMode,
                         onSetTimeLimit = onSetTimeLimit,
+                        bestTime = bestTime,
                     )
                     if (reading) {
                         // Direction first: it decides what the item even asks,
@@ -812,6 +826,7 @@ private fun openKeyboardSettings(context: Context) {
 private fun ReadingQuizRunning(
     quiz: QuizState,
     onReadingResult: (Boolean) -> Unit,
+    onReadingMistake: () -> Unit,
     onAdvance: () -> Unit,
     onBack: () -> Unit,
     onClose: () -> Unit,
@@ -884,6 +899,9 @@ private fun ReadingQuizRunning(
         if (correct) view.confirmHaptic() else view.rejectHaptic()
         onReadingResult(correct)
     }
+    fun readingAnswered() {
+        if (!needMeaning) finish() else if (romajiOk == false) onReadingMistake()
+    }
 
     // Typing ergonomics, mirroring the reading flashcard: the answer field and
     // its action share ONE bottom row, the soft keyboard stays open across
@@ -917,7 +935,7 @@ private fun ReadingQuizRunning(
                 } else {
                     RomajiMatch.matches(typed, readingAnswer)
                 }
-                if (!needMeaning) finish()
+                readingAnswered()
             }
             else -> onAdvance() // empty field acts as Skip
         }
@@ -1177,7 +1195,7 @@ private fun ReadingQuizRunning(
                         onSelect = { option ->
                             pickedReading = option
                             romajiOk = option == correctOption
-                            if (!needMeaning) finish()
+                            readingAnswered()
                         },
                         optionContent = { option ->
                             AutoShrinkText(
@@ -1235,13 +1253,25 @@ private fun ReadingQuizRunning(
 
 /** Asks before a running reading quiz is left. */
 @Composable
-internal fun ExitReadingQuizDialog(onDismiss: () -> Unit, onExit: () -> Unit) {
+internal fun ExitReadingQuizDialog(onDismiss: () -> Unit, onExit: () -> Unit) =
+    ExitQuizDialog("Your answered items are saved.", onDismiss, onExit)
+
+/** Asks before a running writing quiz is left. */
+@Composable
+internal fun ExitWritingQuizDialog(onDismiss: () -> Unit, onExit: () -> Unit) =
+    ExitQuizDialog(
+        "Items you've already submitted are saved, but you'll leave the quiz.", onDismiss, onExit,
+    )
+
+@Composable
+private fun ExitQuizDialog(text: String, onDismiss: () -> Unit, onExit: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Exit quiz?") },
-        text = { Text("Your answered items are saved.") },
+        text = { Text(text) },
         confirmButton = {
-            TextButton(onClick = { onDismiss(); onExit() }) { Text("Exit") }
+            // Exit first: dismissing may drop what the learner is leaving for.
+            TextButton(onClick = { onExit(); onDismiss() }) { Text("Exit") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
@@ -1480,12 +1510,16 @@ private fun QuizCountSection(
     }
 }
 
-/** "Timer": off, stopwatch or countdown, with the time limit under a countdown. */
+/**
+ * "Timer": off, stopwatch or countdown, with the time limit under a countdown,
+ * and the [bestTime] if this exact setup has one.
+ */
 @Composable
 private fun QuizTimerSection(
     quiz: QuizState,
     onSetTimerMode: (QuizTimerMode) -> Unit,
     onSetTimeLimit: (Int) -> Unit,
+    bestTime: Long?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(text = "Timer", style = MaterialTheme.typography.titleSmall)
@@ -1532,6 +1566,9 @@ private fun QuizTimerSection(
                 )
             }
         }
+        if (bestTime != null) {
+            Text(text = bestTimeLabel(bestTime), style = MaterialTheme.typography.titleSmall)
+        }
     }
 }
 
@@ -1551,6 +1588,7 @@ private fun QuizRunning(
     brushEffect: BrushEffect = BrushEffect.BRUSH,
     characterForm: CharacterForm = CharacterForm.PRINTED,
     glyphStrokesFor: (List<String>) -> List<List<String>> = { emptyList() },
+    correctStrokesFor: (List<String>) -> List<List<StrokeDefinition>>? = { null },
     unitCharactersFor: (String) -> List<HiraganaCharacter> = { emptyList() },
     mnemonicsEnabled: Boolean = true,
     kanjiHintsEnabled: Boolean = false,
@@ -1569,6 +1607,9 @@ private fun QuizRunning(
     // A one-kana word (め) has one square like a character, so it gets the
     // character's feedback card instead of the word layout.
     val isWord = current.glyphs.size > 1
+    // One per submitted sheet, so Next ends it at once.
+    val replay = remember(quiz.runId, quiz.index, quiz.submitted) { ReplayState() }
+    val correctStrokes = if (quiz.submitted) correctStrokesFor(current.glyphs) else null
 
     // On reveal the right column shows the answer's stroke-order ANIMATION (the
     // same demo free practice uses). Resolve its units up front so the header
@@ -1805,7 +1846,8 @@ private fun QuizRunning(
                 } else {
                     null
                 },
-                footerHeight = if (isWord) 44.dp else 0.dp,
+                // Also for a single kana: the replay's legend goes there.
+                footerHeight = FooterStripHeight,
                 footer = {
                     if (quiz.submitted && lastWordScores != null) {
                         if (lastWordAverage == null) {
@@ -1820,6 +1862,7 @@ private fun QuizRunning(
                         }
                     }
                 },
+                replay = replay,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 14.dp),
@@ -1828,7 +1871,8 @@ private fun QuizRunning(
 
         // No self-grade — handwriting is auto-scored. Submit scores + reveals the
         // guide strokes; Next advances (feedback clears). Exit (confirmed) · Undo ·
-        // Clear · Submit/Next. There is deliberately no Back to a previous item:
+        // Clear · Submit, then Exit · Replay · Next. There is deliberately no Back
+        // to a previous item:
         // the quiz moves forward only, and Undo instead reverts the last stroke.
         val hasInk = canvasState.hasInk
         Row(
@@ -1847,24 +1891,32 @@ private fun QuizRunning(
             ) {
                 Text("Exit")
             }
-            // Undo reverts just the latest committed stroke, so a slip on a
-            // many-stroke character or word doesn't force a full Clear. Only
-            // meaningful while writing (before Submit) with ink to remove.
-            OutlinedButton(
-                onClick = { canvasState.undoLastStroke() },
-                enabled = canvasState.canUndo && !quiz.submitted,
-                contentPadding = compact,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("Undo")
-            }
-            OutlinedButton(
-                onClick = { canvasState.clear() },
-                enabled = hasInk && !quiz.submitted,
-                contentPadding = compact,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("Clear")
+            if (correctStrokes != null) {
+                ReplayButton(
+                    onClick = { replay.start(canvasState, current.glyphs, correctStrokes) },
+                    contentPadding = compact,
+                    modifier = Modifier.weight(2f),
+                )
+            } else {
+                // Undo reverts just the latest committed stroke, so a slip on a
+                // many-stroke character or word doesn't force a full Clear. Only
+                // meaningful while writing (before Submit) with ink to remove.
+                OutlinedButton(
+                    onClick = { canvasState.undoLastStroke() },
+                    enabled = canvasState.canUndo && !quiz.submitted,
+                    contentPadding = compact,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Undo")
+                }
+                OutlinedButton(
+                    onClick = { canvasState.clear() },
+                    enabled = hasInk && !quiz.submitted,
+                    contentPadding = compact,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Clear")
+                }
             }
             Button(
                 onClick = {
@@ -1891,23 +1943,6 @@ private fun QuizRunning(
     }
 
     if (showExitConfirm) {
-        AlertDialog(
-            onDismissRequest = { showExitConfirm = false },
-            title = { Text("Exit quiz?") },
-            text = {
-                Text("Items you've already submitted are saved, but you'll leave the quiz.")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showExitConfirm = false
-                        onClose()
-                    },
-                ) { Text("Exit") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showExitConfirm = false }) { Text("Cancel") }
-            },
-        )
+        ExitWritingQuizDialog(onDismiss = { showExitConfirm = false }, onExit = onClose)
     }
 }

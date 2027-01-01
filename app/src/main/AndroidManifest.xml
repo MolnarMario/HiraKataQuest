@@ -21,6 +21,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:screenOrientation="portrait"
             android:theme="@style/Theme.HiraganaTrace"
             android:windowSoftInputMode="adjustResize"
@@ -30,6 +31,30 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- "Kana of the day" home screen widget. -->
+        <receiver
+            android:name=".presentation.widget.KanaWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kana_widget_info" />
+        </receiver>
+
+        <!-- Switched on by KanaWidget while a widget is placed. -->
+        <receiver
+            android:name=".presentation.widget.KanaWidgetClockReceiver"
+            android:enabled="false"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Serves the downloaded update APK to the package installer via a
              content:// URI (required on minSdk 26+; file:// is not allowed). -->

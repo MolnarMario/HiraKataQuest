@@ -44,6 +44,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.hive.hiragana.domain.audio.VoiceStatus
+import com.hive.hiragana.domain.model.BestResult
 import com.hive.hiragana.domain.model.HiraganaCharacter
 import com.hive.hiragana.domain.model.SpecialKana
 import com.hive.hiragana.domain.model.StreakEncouragement
@@ -64,14 +65,37 @@ import com.hive.hiragana.presentation.viewmodels.QuizTimerMode
 import com.hive.hiragana.presentation.viewmodels.WordQuizItem
 import kotlin.math.roundToInt
 
-/** How the clock did, or null when there was none. */
+/** How the clock did, or null when there was none. Without a timer only a Match quiz has a time. */
 internal fun quizTimeLine(quiz: QuizState): String? = when (quiz.timerMode) {
-    QuizTimerMode.OFF -> null
-    QuizTimerMode.STOPWATCH -> quiz.elapsedMillis?.let { "Total time ${formatQuizTime(it)}" }
+    QuizTimerMode.OFF, QuizTimerMode.STOPWATCH -> quiz.elapsedMillis?.let { "Total time ${formatQuizTime(it)}" }
     QuizTimerMode.COUNTDOWN ->
         if (quiz.timedOut) "Time limit ${formatQuizTime(quiz.timeLimitSeconds * 1000L)}"
         else quiz.timeLeftMillis()?.let { "Finished with ${formatTimeLeft(it)} left" }
 }
+
+/** Under a new best time: how much faster it was. Whole seconds only, so it never claims too much. */
+internal fun bestGainLine(result: BestResult): String {
+    val previous = result.previous ?: return "Your first time for this quiz"
+    return when (val seconds = (previous - result.millis) / 1000) {
+        0L -> "Less than a second faster than before"
+        1L -> "1 second faster than before"
+        else -> "$seconds seconds faster than before"
+    }
+}
+
+/**
+ * Under the time of a run that set no new best: the [best] time of its setup,
+ * or how to get one. Null for a quiz that can't set one, and while a run that
+ * counts is still being saved.
+ */
+internal fun bestLine(quiz: QuizState, best: Long?): String? = when {
+    !quiz.isTimedReading || quiz.bestSetup == null -> null
+    quiz.countingMillis != null -> quiz.bestResult?.let { bestTimeLabel(it.best) }
+    best != null -> bestTimeLabel(best)
+    else -> "Get everything right to set a best time"
+}
+
+internal fun bestTimeLabel(millis: Long): String = "Best ${formatQuizTime(millis)}"
 
 /** The reading summary's result line, e.g. "1 correct · 3 wrong · 1 skipped · 2 not reached". */
 internal fun readingResultLine(correct: Int, wrong: Int, skipped: Int, notReached: Int = 0): String =
@@ -98,6 +122,8 @@ internal fun QuizSummary(
     onRetryWrong: () -> Unit,
     onRetryBelowScore: (Int) -> Unit,
     onClose: () -> Unit,
+    // The best time of this run's setup, in millis, if it has one.
+    bestTime: Long? = null,
     onSpeak: (String) -> Unit = {},
     ttsStatus: VoiceStatus = VoiceStatus.UNAVAILABLE,
     unitCharactersFor: (String) -> List<HiraganaCharacter> = { emptyList() },
@@ -115,6 +141,14 @@ internal fun QuizSummary(
             timeUpSaid = true
             view.confirmHaptic()
             view.announceForAccessibility("Time's up")
+        }
+    }
+    val newBest = quiz.bestResult?.takeIf { it.isNew }
+    var bestSaid by rememberSaveable(quiz.runId) { mutableStateOf(false) }
+    LaunchedEffect(quiz.runId, newBest) {
+        if (newBest != null && !bestSaid) {
+            bestSaid = true
+            view.announceForAccessibility("New best: ${formatQuizTime(newBest.millis)}. ${bestGainLine(newBest)}")
         }
     }
     Box(
@@ -140,7 +174,11 @@ internal fun QuizSummary(
             ) {
                 item {
                     Text(
-                        text = if (quiz.timedOut) "Time's up" else "Quiz complete",
+                        text = when {
+                            quiz.timedOut -> "Time's up"
+                            quiz.todaysTen && !quiz.retake -> "Today's 10 complete"
+                            else -> "Quiz complete"
+                        },
                         style = MaterialTheme.typography.headlineSmall,
                     )
                 }
@@ -165,13 +203,39 @@ internal fun QuizSummary(
                         textAlign = TextAlign.Center,
                     )
                 }
-                if (timeLine != null) item {
-                    Text(
-                        text = timeLine,
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                if (newBest != null) item {
+                    val green = correctColor(LocalKanaColors.current.isDark)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "New best: ${formatQuizTime(newBest.millis)}",
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = green,
+                        )
+                        Text(
+                            text = bestGainLine(newBest),
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = green,
+                        )
+                    }
+                } else if (timeLine != null) item {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = timeLine,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        bestLine(quiz, bestTime)?.let {
+                            Text(
+                                text = it,
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
                 if (reading) {
                     // Group the results by outcome so wrong/skipped/correct

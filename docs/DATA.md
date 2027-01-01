@@ -39,7 +39,7 @@ expands each stroke’s binary frame data on first use. Missing or invalid
 catalogs fall back to the original files. The Android parity test compares
 every character and frame with that fallback.
 
-Room v8 stores progress separately from the assets. See [the migration and
+Room v9 stores progress separately from the assets. See [the migration and
 scoring policies](#5-room-persistence) for the current schema. The former SRS
 session flow in the early design sections below is historical.
 
@@ -437,7 +437,7 @@ and `vocabulary_progress` tables one-for-one (§5).
 
 ## 5. Room persistence
 
-The current schema is **Room v8** in `hiragana-practice.db`. `HiraganaDatabase.build` registers every migration from v1. Exported schemas start at v2. The Android `StorageTest` opens a reconstructed v1 and every exported predecessor with the production migration chain, then verifies scores, member order and cascading deletes. The retired scheduler’s tables remain intact.
+The current schema is **Room v9** in `hiragana-practice.db`. `HiraganaDatabase.build` registers every migration from v1. Exported schemas start at v2. The Android `StorageTest` opens a reconstructed v1 and every exported predecessor with the production migration chain, then verifies scores, member order and cascading deletes. The retired scheduler’s tables remain intact.
 
 ### Score history and seeds in v7 and v8
 
@@ -446,6 +446,12 @@ Version 7 added nullable `headline_score`. Version 8 indexes `practice_history.c
 Word and glyph progress still share a key within each track. Ambiguous historic rows remain unchanged. A one-unit word writes one scored row. A multi-unit word writes one per scored cell, including repeats, and adds a word average only if every cell can be scored. A missing reference prevents an average. Blank cells also mark the word incomplete for retakes. Reading ensures and increments its row in a single transaction. A word’s meaning can affect its reading result.
 
 A completed legacy seed preference is honored to preserve user deletions. Otherwise one transaction writes the seed markers and ordered starter sets. A partially completed legacy install can adopt exact matches by script, type, name and ordered members. Editing a set replaces its members and name together.
+
+### Practice dates and best times in v9
+
+Version 9 adds `reading_progress.lastAnsweredAt`, the time of the latest answer. It is written in the same transaction as the tally, never moves back, and is 0 for tallies from before v9. Together with the newest `practice_history.created_at` per key it tells Today's 10 how long ago an item was practiced.
+
+The new table `personal_bests` holds the fastest clean run per reading quiz setup: `setup TEXT PRIMARY KEY`, `millis INTEGER`, `achievedAt INTEGER`. The key is `BestSetup.key` in `domain/model/PersonalBest.kt`. `PersonalBestDao.record` replaces only a slower time and returns the previous one.
 
 ### `MIGRATION_1_2`
 
@@ -743,11 +749,12 @@ the meaningful figures are the two success percentages.
 | `mcqCorrect` | `INTEGER` | `mcqCorrect: Int = 0` | …of which answered correctly |
 | `typeAttempts` | `INTEGER` | `typeAttempts: Int = 0` | Typed-romaji questions faced |
 | `typeCorrect` | `INTEGER` | `typeCorrect: Int = 0` | …of which answered correctly |
+| `lastAnsweredAt` | `INTEGER` DEFAULT 0 | `lastAnsweredAt: Long = 0` | v9: when the latest answer was given; 0 = before this was stored |
 
 **DAO (`ReadingProgressDao`)**: `observeAll(): Flow<List<ReadingProgressEntity>>`;
 plus an **ensure-then-increment pair** used to record one answer — `ensure(row)` via
 `@Insert(onConflict = OnConflictStrategy.IGNORE)` guarantees a zeroed row exists, then
-`increment(key, mcqAttempts, mcqCorrect, typeAttempts, typeCorrect)` is a raw `UPDATE
+`increment(key, mcqAttempts, mcqCorrect, typeAttempts, typeCorrect, answeredAt)` is a raw `UPDATE
 … SET mcqAttempts = mcqAttempts + :mcqAttempts, …` that adds to the relevant style's
 counters. This two-step is **portable across all supported SQLite versions** — it
 deliberately avoids `UPSERT`/`ON CONFLICT DO UPDATE`, which needs SQLite 3.24 / API 30+
@@ -761,7 +768,7 @@ single figure that tints a Library cell.
 
 **Repository (`RoomReadingProgressRepository`)**: implements `ReadingProgressRepository`
 (`observe(): Flow<List<ReadingProgress>>` mapping rows to domain, and
-`record(itemKey, typed, correct)`, which runs the ensure-then-increment pair — `typed`
+`record(itemKey, typed, correct, answeredAt)`, which runs the ensure-then-increment pair — `typed`
 routes the count into the mcq vs typed tally). `domain/repository/ReadingProgressRepository.kt`
 is the interface. The **Reading flashcard** study mode checks answers on the card but
 writes nothing here.

@@ -8,7 +8,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
+import com.hive.hiragana.domain.model.StrokeDefinition
+import com.hive.hiragana.domain.model.StrokeFrame
 import com.hive.hiragana.drawing.canvas.CanvasState
+import com.hive.hiragana.drawing.replay.ReplayState
 import com.hive.hiragana.drawing.stroke.StrokePoint
 import com.hive.hiragana.presentation.components.TracingCanvas
 import com.hive.hiragana.presentation.theme.HiraganaTheme
@@ -66,6 +70,35 @@ class InkTest {
         }
         draw()
         ui.runOnIdle { assertEquals(2, state.currentSession.strokes.size) }
+    }
+
+    @Test
+    fun replayNeverChangesTheInk() {
+        val state = CanvasState()
+        val replay = ReplayState()
+        val line = StrokeDefinition(1, listOf(StrokeFrame(20f, 50f, 0), StrokeFrame(90f, 50f, 300)))
+        ui.setContent {
+            HiraganaTheme {
+                TracingCanvas(state, listOf("ー"), footerHeight = 44.dp, replay = replay)
+            }
+        }
+        ui.onNodeWithTag("writing-area").performTouchInput { swipe(center, center + Offset(150f, 90f)) }
+        val points = ui.runOnIdle { state.currentSession.strokes.map { it.points.toList() } }
+        val paths = state.completedPaths.toList()
+        ui.mainClock.autoAdvance = false
+        ui.runOnIdle { replay.start(state, listOf("ー"), listOf(listOf(line))) }
+        ui.mainClock.advanceTimeBy(900)
+        ui.runOnIdle { assertTrue(replay.elapsedMillis in 700f..900f) }
+        // Again from the start.
+        ui.runOnIdle { replay.start(state, listOf("ー"), listOf(listOf(line))) }
+        ui.runOnIdle { assertEquals(0f, replay.elapsedMillis) }
+        ui.mainClock.autoAdvance = true
+        ui.runOnIdle {
+            assertTrue(replay.elapsedMillis >= replay.replay!!.totalMillis)
+            assertEquals(points, state.currentSession.strokes.map { it.points.toList() })
+            assertEquals(paths, state.completedPaths.toList())
+        }
+        ui.onNodeWithText("Drifted").assertIsDisplayed()
     }
 
     @Test

@@ -33,6 +33,7 @@ import com.hive.hiragana.domain.update.UpdateState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,8 +58,10 @@ import com.hive.hiragana.domain.audio.VoiceStatus
 import com.hive.hiragana.presentation.viewmodels.QuizKind
 import com.hive.hiragana.presentation.viewmodels.QuizStage
 import com.hive.hiragana.presentation.viewmodels.SessionPhase
+import com.hive.hiragana.presentation.viewmodels.bestTimeFor
 import com.hive.hiragana.domain.scoring.ScoringMode
 import com.hive.hiragana.drawing.canvas.CanvasState
+import com.hive.hiragana.drawing.replay.ReplayState
 import com.hive.hiragana.presentation.components.CharacterGuidePanel
 import com.hive.hiragana.presentation.components.CustomMnemonicStore
 import com.hive.hiragana.presentation.components.FreePracticeActionBar
@@ -328,7 +331,9 @@ fun PracticeScreen(
                     brushEffect = uiState.brushEffect,
                     characterForm = CharacterForm.HANDWRITTEN,
                     glyphStrokesFor = uiState::ghostStrokesFor,
+                    correctStrokesFor = uiState.deck::correctStrokes,
                     onReadingResult = viewModel::readingResult,
+                    onReadingMistake = viewModel::readingMistake,
                     onMatchTap = { side, slot -> onMatchTried(viewModel.matchTap(side, slot)) },
                     onSetAnswerStyle = viewModel::setReadingAnswerStyle,
                     onSetReadingDirection = viewModel::setReadingDirection,
@@ -339,6 +344,7 @@ fun PracticeScreen(
                     onSetShowStrokeDemo = viewModel::setShowStrokeDemo,
                     onSetTimerMode = viewModel::setTimerMode,
                     onSetTimeLimit = viewModel::setTimeLimit,
+                    bestTime = uiState.bestTimeFor(quiz),
                     unitCharactersFor = uiState::unitCharacters,
                     mnemonicsEnabled = uiState.mnemonicsEnabled,
                     kanjiHintsEnabled = uiState.kanjiHintsEnabled,
@@ -417,6 +423,7 @@ fun PracticeScreen(
                             },
                         )
                     },
+                    onStartTodaysTen = viewModel::startTodaysTen,
                     onClose = viewModel::goToOpening,
                     isGridView = uiState.isLibraryGridView,
                     onSetGridView = viewModel::setLibraryGridView,
@@ -477,6 +484,9 @@ fun PracticeScreen(
                     onSetsSortSelected = viewModel::setSetsSort,
                     openSetsManagerSignal = uiState.pendingOpenSetsManager,
                     onConsumeOpenSetsManager = viewModel::consumeOpenSetsManager,
+                    leaveRequested = uiState.kanaRequest != null,
+                    onLeave = viewModel::openRequestedKana,
+                    onStay = viewModel::dropKanaRequest,
                     onSpeak = viewModel::speakTts,
                     ttsStatus = uiState.ttsStatus,
                 )
@@ -486,13 +496,25 @@ fun PracticeScreen(
                 // Free practice is a "detail" screen: hardware Back returns to
                 // the Library rather than exiting the app.
                 BackHandler { viewModel.openLibrary() }
-                PracticeContent(
-                    uiState = uiState,
-                    canvasState = canvasState,
-                    viewModel = viewModel,
-                )
+                key(uiState.widgetOpens) {
+                    PracticeContent(
+                        uiState = uiState,
+                        canvasState = canvasState,
+                        viewModel = viewModel,
+                    )
+                }
             }
         }
+
+            // The widget was tapped during a quiz. Stays up until answered, also
+            // when the countdown ends the quiz meanwhile.
+            if (uiState.kanaRequest?.askToExitQuiz == true) {
+                if (uiState.quiz?.kind == QuizKind.READING) {
+                    ExitReadingQuizDialog(viewModel::dropKanaRequest, viewModel::openRequestedKana)
+                } else {
+                    ExitWritingQuizDialog(viewModel::dropKanaRequest, viewModel::openRequestedKana)
+                }
+            }
 
             // Update-available overlay — a Dialog window, so it floats over any
             // branch above (incl. the opening/home screen where it usually appears).
@@ -525,19 +547,19 @@ private enum class Route { LOADING, ERROR, OPENING, QUIZ, FLASHCARDS, LIBRARY, P
 
 private val PracticeUiState.route: Route
     get() = when {
-        isLoading && appMode != null -> Route.LOADING
+        isLoading && (appMode != null || kanaRequest != null) -> Route.LOADING
         errorMessage != null -> Route.ERROR
         appMode == null -> Route.OPENING
         quiz != null -> Route.QUIZ
         readingFlashcard != null -> Route.FLASHCARDS
-        appMode == AppMode.READING || isLibraryOpen -> Route.LIBRARY
+        isLibraryShowing -> Route.LIBRARY
         else -> Route.PRACTICE
     }
 
 private const val ScreenFadeMillis = 150
 
 /** The chip strip below the writing squares. */
-private val FooterStripHeight = 44.dp
+internal val FooterStripHeight = 44.dp
 
 @Composable
 private fun PracticeContent(
@@ -548,6 +570,9 @@ private fun PracticeContent(
     val character = uiState.currentCharacter
     val activeWord = uiState.freeWord
     val view = LocalView.current
+    // One per sheet, so Again and Next end it at once.
+    val replay = remember(uiState.canvasClearKey) { ReplayState() }
+    val correctStrokes = if (uiState.freeSubmitted) uiState.deck.correctStrokes(uiState.canvasGlyphs) else null
 
     // Ink for the active theme (dark mode keeps its own ink; see PracticeScreen).
     val activeInkColor = Color(
@@ -602,10 +627,10 @@ private fun PracticeContent(
             // ever fills the strip, so it isn't reserved at all.
             val wordScores = uiState.lastWordScores
             val isWordSheet = uiState.canvasGlyphs.size > 1
-            // The footer strip below the writing square is only reserved when
-            // there is something to say there: a "Looks different in print"
-            // divergence, a memory hint ("How to remember"), or a word average
-            // after a scored word submit.
+            // The footer strip below the writing square is reserved when there
+            // is something to say there: a "Looks different in print"
+            // divergence or a memory hint ("How to remember"), and on every
+            // scored sheet, for a word's average and the replay's legend.
             val footerUnits = activeWord?.let(uiState::wordUnitCharacters)
                 ?: listOfNotNull(character)
             val hasDivergence = footerUnits.any {
@@ -677,7 +702,7 @@ private fun PracticeContent(
                 // average taking precedence). Reserved structurally so the
                 // chip can never overlap the square's border (it did when it
                 // floated on whatever margin was left).
-                footerHeight = if (hasFooterChip || (isWordSheet && scoredSheet)) {
+                footerHeight = if (hasFooterChip || scoredSheet) {
                     FooterStripHeight
                 } else {
                     0.dp
@@ -739,6 +764,7 @@ private fun PracticeContent(
                         }
                     }
                 },
+                replay = replay,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 14.dp),
@@ -779,6 +805,9 @@ private fun PracticeContent(
                 )
             },
             onRetry = viewModel::freeRetry,
+            onReplay = correctStrokes?.let { correct ->
+                { replay.start(canvasState, uiState.canvasGlyphs, correct) }
+            },
             onNext = viewModel::advanceToNextCharacter,
             modifier = Modifier
                 .fillMaxWidth()

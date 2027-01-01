@@ -1,5 +1,6 @@
 package com.hive.hiragana.presentation.theme
 
+import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -20,6 +21,7 @@ class KanaColorsTest {
         assertEquals(GridGuide, LightKanaColors.gridGuide)
         assertEquals(DiagramStroke, LightKanaColors.diagramStroke)
         assertEquals(InkBlack, LightKanaColors.defaultInk)
+        assertEquals(Color(0xFFC96A00), LightKanaColors.drift)
         assertFalse(LightKanaColors.isDark)
     }
 
@@ -31,6 +33,7 @@ class KanaColorsTest {
         assertEquals(NightGridGuide, DarkKanaColors.gridGuide)
         assertEquals(NightDiagramStroke, DarkKanaColors.diagramStroke)
         assertEquals(InkChalk, DarkKanaColors.defaultInk)
+        assertEquals(Color(0xFFF0B357), DarkKanaColors.drift)
         assertTrue(DarkKanaColors.isDark)
     }
 

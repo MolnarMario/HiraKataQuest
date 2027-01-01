@@ -31,6 +31,7 @@ val GhostGrey = Color(0xFFD9D9E0)
 val GridBorder = Color(0xFF8D99A6)
 val GridGuide = Color(0xFFC7CFD8)
 val DiagramStroke = Color(0xFF6B7280)
+val DriftOrange = Color(0xFFC96A00)
 
 // Brand — dark scheme: the same red, lifted to stay readable as text, over
 // neutral near-blacks.
@@ -57,6 +58,7 @@ val NightGhost = Color(0xFF4A4649)
 val NightGridBorder = Color(0xFF6C676A)
 val NightGridGuide = Color(0xFF373437)
 val NightDiagramStroke = Color(0xFFA8AEB8)
+val NightDriftOrange = Color(0xFFF0B357)
 
 // Grade buttons
 val GradeEasyContainer = Color(0xFFDCEDC8)

@@ -20,11 +20,13 @@ private val CompactPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
 /**
  * Free-practice action row (10% of the screen) — a two-step flow mirroring
  * the quiz: write → **Submit** (scores + shows the result, keeps the ink) →
- * **Again** (rewrite the SAME character) / **Next** (advance to the next).
+ * **Again** (rewrite the SAME character) / **Replay** (play the writing back
+ * over the correct strokes) / **Next** (advance to the next).
  * Before submitting, an empty canvas offers **Skip** for the character deck.
  *
  * @param submitted false = writing sub-state (Undo · Clear · Submit/Skip),
- * true = reviewing the just-scored attempt (Again · Next).
+ * true = reviewing the just-scored attempt (Again · Replay · Next).
+ * @param onReplay null leaves the Replay button out (a kana without timed strokes).
  * @param canUndo true when a committed stroke exists to revert — the Undo
  * button (shown while writing, next to Clear) removes just the latest stroke
  * so one slip doesn't cost the rest of the character.
@@ -50,6 +52,7 @@ fun FreePracticeActionBar(
     onClear: () -> Unit,
     onSubmit: () -> Unit,
     onRetry: () -> Unit,
+    onReplay: (() -> Unit)?,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -104,8 +107,7 @@ fun FreePracticeActionBar(
                 BarLabel(if (!hasInk && canAdvance) "Skip" else "Submit")
             }
         } else {
-            // A single weighted child fills the row, so Again alone (word
-            // practice) spans full width; with Next it takes a third.
+            // Same weights as Undo · Clear · Submit, so the row keeps its shape.
             OutlinedButton(
                 onClick = onRetry,
                 modifier = Modifier.weight(1f),
@@ -113,6 +115,7 @@ fun FreePracticeActionBar(
             ) {
                 BarLabel("Again")
             }
+            if (onReplay != null) ReplayButton(onReplay, CompactPadding, Modifier.weight(1f))
             if (canAdvance) {
                 Button(
                     onClick = onNext,
@@ -130,7 +133,7 @@ fun FreePracticeActionBar(
  * Reverts just the latest committed stroke — a slip shouldn't cost every
  * other stroke the way Clear does. Present only while writing (both the
  * scored two-step and the repetition worksheet); the reviewing sub-state
- * keeps its Again · Next pair.
+ * shows Again · Replay · Next instead.
  */
 @Composable
 private fun RowScope.UndoButton(canUndo: Boolean, onUndo: () -> Unit) {

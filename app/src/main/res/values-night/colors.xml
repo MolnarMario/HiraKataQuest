@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_card">@color/widget_card_dark</color>
+    <color name="widget_caption">@color/widget_caption_dark</color>
+    <color name="widget_kana">@color/widget_kana_dark</color>
+    <color name="widget_reading">@color/widget_reading_dark</color>
+</resources>

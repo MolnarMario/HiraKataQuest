@@ -27,8 +27,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ReadingProgressEntity::class,
         CharacterScoreStats::class,
         SeedMarker::class,
+        PersonalBestEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class HiraganaDatabase : RoomDatabase() {
@@ -39,6 +40,7 @@ abstract class HiraganaDatabase : RoomDatabase() {
     abstract fun vocabularyProgressDao(): VocabularyProgressDao
     abstract fun practiceSetDao(): PracticeSetDao
     abstract fun readingProgressDao(): ReadingProgressDao
+    abstract fun personalBestDao(): PersonalBestDao
 
     companion object {
         /**
@@ -211,6 +213,22 @@ abstract class HiraganaDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v8 -> v9: when each item was last answered in a reading quiz, for
+         * Today's 10, and the best time per quiz setup. Existing tallies keep
+         * 0, which means answered at an unknown time.
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE reading_progress ADD COLUMN lastAnsweredAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """CREATE TABLE personal_bests (
+                        setup TEXT NOT NULL PRIMARY KEY, millis INTEGER NOT NULL, achievedAt INTEGER NOT NULL
+                    )""",
+                )
+            }
+        }
+
         fun build(context: Context, name: String = "hiragana-practice.db"): HiraganaDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
@@ -219,7 +237,7 @@ abstract class HiraganaDatabase : RoomDatabase() {
             )
                 .addMigrations(
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                    MIGRATION_6_7, MIGRATION_7_8,
+                    MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
                 )
                 .build()
     }

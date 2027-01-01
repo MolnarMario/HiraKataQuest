@@ -49,6 +49,9 @@ behind progress.
 - **Write from memory.** **Quiz me** shows only the romaji and hides the
   guide. It works on whole words too, scoring each kana separately. You can
   also hide the guide or the grid in normal practice.
+- **Replay your writing.** After Submit, **Replay** lays your strokes over the
+  correct ones and plays them back at your own speed. What drifted turns
+  orange, and strokes you missed are drawn in red.
 - **Worksheet sizes.** XL is one big scored copy; L, M and S fill the sheet
   with smaller copies for repetition. **Undo** takes back only your last
   stroke.
@@ -61,6 +64,8 @@ behind progress.
 - **When the time runs out**, the quiz ends and shows what you answered and
   what you didn't reach. You can retake just those in the reading quiz.
   Leaving the app pauses the countdown.
+- **Beat your best time.** Finish a matching quiz or a timed reading quiz
+  without a mistake and the app keeps your fastest time for that exact quiz.
 
 ### Read it in print
 
@@ -88,6 +93,9 @@ behind progress.
 
 ### Know what to practise next
 
+- **Today's 10.** One tap in the Library starts a quiz on ten kana or words:
+  your weakest ones and the ones you haven't practised for longest. There are
+  no due dates and nothing piles up.
 - **A Library tinted by your scores.** Every character, word and set goes
   from red to green by your average, in a list or as a gojūon chart.
 - **Practice sets.** Built-in sets for every gojūon row, kana category and a
@@ -97,6 +105,8 @@ behind progress.
   with the 46 basics. Voiced (が), combined (きゃ) and extended (ファ, っ)
   kana are separate opt-ins. About 840 words ship with the app, including the
   common JLPT N5 vocabulary.
+- **A kana of the day on your home screen.** A widget shows one kana a day from
+  the kana you study. Tap it to write it. Add it from Options.
 
 ### Make it comfortable
 

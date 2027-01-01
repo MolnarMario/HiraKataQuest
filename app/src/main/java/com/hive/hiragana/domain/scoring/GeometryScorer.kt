@@ -337,6 +337,36 @@ object GeometryScorer {
 
     // --- geometry helpers ----------------------------------------------------
 
+    /** The one move and even scaling that puts a drawing's bounding box into the unit square. */
+    internal class UnitSquare(
+        val minX: Float,
+        val minY: Float,
+        /** 0 for a drawing without any size (a dot). */
+        val scale: Float,
+        private val offX: Float,
+        private val offY: Float,
+    ) {
+        fun apply(p: Pt) = Pt((p.x - minX) * scale + offX, (p.y - minY) * scale + offY)
+
+        /** Undoes [apply]; only for a drawing that has a size. */
+        fun invert(p: Pt) = Pt((p.x - offX) / scale + minX, (p.y - offY) / scale + minY)
+    }
+
+    /** The [UnitSquare] of [strokes] taken together, or null without any points. */
+    internal fun unitSquare(strokes: List<List<Pt>>): UnitSquare? {
+        val pts = strokes.flatten()
+        if (pts.isEmpty()) return null
+        val minX = pts.minOf { it.x }
+        val minY = pts.minOf { it.y }
+        val w = pts.maxOf { it.x } - minX
+        val h = pts.maxOf { it.y } - minY
+        val span = max(w, h)
+        // Degenerate (a dot): map everything to the center.
+        if (span <= 1e-4f) return UnitSquare(minX, minY, 0f, 0.5f, 0.5f)
+        val s = 1f / span
+        return UnitSquare(minX, minY, s, (1f - w * s) / 2f, (1f - h * s) / 2f)
+    }
+
     /**
      * Translates+scales all [strokes] together so their combined bounding box
      * maps into the unit square [0,1]², preserving aspect ratio (the longer
@@ -344,25 +374,8 @@ object GeometryScorer {
      * ignore absolute size and position.
      */
     internal fun normalizeToUnitSquare(strokes: List<List<Pt>>): List<List<Pt>> {
-        val pts = strokes.flatten()
-        if (pts.isEmpty()) return strokes
-        val minX = pts.minOf { it.x }
-        val maxX = pts.maxOf { it.x }
-        val minY = pts.minOf { it.y }
-        val maxY = pts.maxOf { it.y }
-        val w = maxX - minX
-        val h = maxY - minY
-        val span = max(w, h)
-        if (span <= 1e-4f) {
-            // Degenerate (a dot): map everything to the center.
-            return strokes.map { s -> s.map { Pt(0.5f, 0.5f) } }
-        }
-        val s = 1f / span
-        val offX = (1f - w * s) / 2f
-        val offY = (1f - h * s) / 2f
-        return strokes.map { stroke ->
-            stroke.map { Pt((it.x - minX) * s + offX, (it.y - minY) * s + offY) }
-        }
+        val square = unitSquare(strokes) ?: return strokes
+        return strokes.map { stroke -> stroke.map(square::apply) }
     }
 
     /** Resamples a polyline to exactly [n] points, uniformly by arc length. */
@@ -459,7 +472,7 @@ object GeometryScorer {
         return Pt(sx / pts.size, sy / pts.size)
     }
 
-    private fun pathLength(points: List<Pt>): Float {
+    internal fun pathLength(points: List<Pt>): Float {
         var total = 0f
         for (i in 1 until points.size) total += dist(points[i - 1], points[i])
         return total

@@ -40,14 +40,22 @@ object StrokeAttribution {
         strokes: List<List<Pt>>,
         cells: List<CellRect>,
     ): List<List<List<Pt>>> {
-        if (cells.isEmpty()) return emptyList()
-        val groups = List(cells.size) { mutableListOf<List<Pt>>() }
-        for (stroke in strokes) {
-            if (stroke.isEmpty()) continue
-            val start = stroke.first()
-            val best = nearest(start.x, start.y, cells.size) { cells[it] }
-            groups[best].add(stroke)
+        return indicesByCell(strokes, cells).map { group -> group.map { strokes[it] } }
+    }
+
+    /** [groupByCell], but as indices into [strokes]. */
+    fun indicesByCell(strokes: List<List<Pt>>, cells: List<CellRect>): List<List<Int>> {
+        val groups = List(cells.size) { mutableListOf<Int>() }
+        if (cells.isEmpty()) return groups
+        strokes.forEachIndexed { i, stroke ->
+            val start = stroke.firstOrNull() ?: return@forEachIndexed
+            groups[nearest(start.x, start.y, cells.size) { cells[it] }].add(i)
         }
         return groups
+    }
+
+    /** False for a slop-only mark entirely outside [cell], which can't be part of a word's kana. */
+    fun touches(stroke: List<Pt>, cell: CellRect): Boolean = stroke.any {
+        it.x in cell.left..(cell.left + cell.size) && it.y in cell.top..(cell.top + cell.size)
     }
 }

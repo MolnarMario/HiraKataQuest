@@ -12,6 +12,40 @@ listed newest-first by milestone. Detailed provenance lives in
 
 ## [Unreleased]
 
+### 2027-01-01 — Replay my writing
+
+#### Added
+- **Replay your writing after Submit.** Your strokes slide onto the correct
+  character and play back one by one at your own speed, with the correct stroke
+  in red on top. The parts that drifted turn orange, and strokes you left out
+  are drawn in red at the end. It works for single kana and whole words, in
+  practice and in the writing quiz, and never changes your score.
+
+### 2027-01-01: Today's 10 and best times
+
+#### Added
+- **Today's 10.** A button above the Library's tabs starts a quiz on ten kana or
+  words with one tap, in Reading and in Writing. It picks the ones you score
+  lowest on and the ones you haven't practised for longest, then new ones. "Quiz
+  again" brings another ten.
+- **Best times.** A matching quiz, or a reading quiz with a stopwatch or a
+  countdown, keeps your fastest time if you got everything right. Each kind of
+  quiz has its own best, shown on the setup card and at the end. A matching quiz
+  without a timer now shows its total time at the end too.
+
+#### Changed
+- In a reading quiz the stopwatch stops at your last answer, as the countdown
+  already did, so reading the answer no longer adds to your time.
+
+### 2027-01-01 — Kana of the day
+
+#### Added
+- **A "Kana of the day" home screen widget.** It shows one kana a day from the
+  script and kana groups you picked in the Library, each once before any
+  repeats. Tap it to open that kana for writing. A running quiz or an unsaved
+  set selection asks first. It follows your Appearance setting. Add it from the
+  phone's widget list or with "Add home screen widget" in Options.
+
 ### 2026-08-02 — 0.4.0: A real vocabulary, kanji reference, and honest scores
 
 #### Added

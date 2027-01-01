@@ -5,6 +5,7 @@ import com.hive.hiragana.domain.model.Grade
 import com.hive.hiragana.domain.model.HiraganaCharacter
 import com.hive.hiragana.domain.model.PracticeAttempt
 import com.hive.hiragana.domain.model.PracticeSource
+import com.hive.hiragana.domain.model.StrokeDefinition
 import com.hive.hiragana.domain.model.VocabularyWord
 import com.hive.hiragana.domain.scoring.CellRect
 import com.hive.hiragana.domain.scoring.CharacterScore
@@ -24,13 +25,19 @@ class DeckIndex(characters: List<HiraganaCharacter>, words: List<VocabularyWord>
     // Prepare each reference only on first use, including repeated kana in a word.
     private val references = byGlyph.mapValues { (_, entry) ->
         lazy {
-            val strokes = entry.strokeAnimations.sortedBy { it.order }
-                .map { def -> def.points.map { Pt(it.x, it.y) } }.filter { it.isNotEmpty() }
+            val strokes = entry.correctStrokes().map { def -> def.points.map { Pt(it.x, it.y) } }
             if (strokes.isEmpty()) null else GeometryScorer.prepare(strokes)
         }
     }
 
     fun reference(glyph: String) = references[glyph]?.value
+
+    /** The timed strokes [reference] is made of, per glyph; null if any glyph has none. */
+    fun correctStrokes(glyphs: List<String>): List<List<StrokeDefinition>>? =
+        glyphs.map { byGlyph[it]?.correctStrokes()?.ifEmpty { null } ?: return null }
+
+    private fun HiraganaCharacter.correctStrokes() =
+        strokeAnimations.sortedBy { it.order }.filter { it.points.isNotEmpty() }
 }
 
 internal data class WritingGrade(
@@ -84,10 +91,7 @@ internal fun gradeWriting(
     var incomplete = false
     glyphs.forEachIndexed { index, glyph ->
         val box = cells[index]
-        // A slop-only mark entirely outside the paper cannot complete a cell.
-        val strokes = grouped[index].filter { stroke ->
-            stroke.any { it.x in box.left..(box.left + box.size) && it.y in box.top..(box.top + box.size) }
-        }
+        val strokes = grouped[index].filter { StrokeAttribution.touches(it, box) }
         if (strokes.isEmpty()) {
             incomplete = true
             return@forEachIndexed

@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -34,6 +36,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -49,6 +52,8 @@ import com.hive.hiragana.drawing.canvas.drawPracticeGrid
 import com.hive.hiragana.drawing.canvas.ghostFitScale
 import com.hive.hiragana.drawing.canvas.nearestCellIndex
 import com.hive.hiragana.drawing.canvas.planSheetGrid
+import com.hive.hiragana.drawing.replay.ReplayRenderer
+import com.hive.hiragana.drawing.replay.ReplayState
 import com.hive.hiragana.drawing.stroke.StrokeCapture
 import com.hive.hiragana.presentation.theme.LocalKanaColors
 
@@ -144,6 +149,7 @@ private fun Density.placeSheet(
  *   2. the light-grey ghost glyph centred in each cell
  *   3. the user's completed strokes
  *   4. the stroke currently being drawn
+ * (or, instead of 3 and 4, the [replay] of a submitted sheet)
  *
  * Each stroke is confined to the guide cell it starts in: a stroke that
  * begins outside every cell is rejected, and one that begins inside a cell
@@ -200,6 +206,9 @@ fun TracingCanvas(
     // can never overlap the square's border.
     footerHeight: Dp = 0.dp,
     footer: (@Composable BoxScope.() -> Unit)? = null,
+    // "Replay my writing" on a submitted sheet. Once started it is drawn in
+    // place of the ink, and its legend in place of [footer].
+    replay: ReplayState? = null,
 ) {
     val strokeCapture = remember(canvasState) { StrokeCapture(canvasState) }
     // CanvasState outlives this canvas across an Activity recreation. A
@@ -228,6 +237,14 @@ fun TracingCanvas(
                 runCatching { PathParser().parsePathString(d).toPath() }.getOrNull()
             }
         }
+    }
+
+    val playing = replay?.replay
+    val replayRenderer = remember(playing) { playing?.let(::ReplayRenderer) }
+    val replayRed = MaterialTheme.colorScheme.primary
+    val view = LocalView.current
+    LaunchedEffect(replay, replay?.run) {
+        replay?.play()?.let { view.announceForAccessibility(it.announcement) }
     }
 
     Surface(
@@ -329,6 +346,12 @@ fun TracingCanvas(
                     drawPath(path, inkColor, alpha = brushEffect.spec.alpha)
                 }
             }
+            if (replayRenderer != null) {
+                with(replayRenderer) {
+                    draw(replay!!.elapsedMillis, inkBounds, kanaColors.defaultInk, kanaColors.drift, replayRed)
+                }
+                return@Canvas
+            }
             canvasState.completedPaths.forEachIndexed { i, path ->
                 canvasState.currentSession.strokes[i].points.firstOrNull()?.let { drawInk(path, it.x, it.y) }
             }
@@ -355,7 +378,7 @@ fun TracingCanvas(
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                footer?.invoke(this)
+                if (playing != null) ReplayLegend() else footer?.invoke(this)
             }
         }
         }

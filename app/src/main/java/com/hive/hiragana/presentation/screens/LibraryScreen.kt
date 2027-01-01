@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -99,8 +100,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -146,6 +149,7 @@ import com.hive.hiragana.presentation.components.toNonScalingSp
 import com.hive.hiragana.presentation.theme.LocalKanaColors
 import com.hive.hiragana.presentation.theme.scoreSpectrumColor
 import com.hive.hiragana.presentation.viewmodels.SetSave
+import com.hive.hiragana.presentation.widget.KanaWidget
 import kotlin.math.roundToInt
 
 /**
@@ -311,6 +315,7 @@ fun LibraryScreen(
     onPracticeCharacter: (HiraganaCharacter) -> Unit,
     onPracticeWord: (VocabularyWord) -> Unit,
     onStartQuiz: () -> Unit,
+    onStartTodaysTen: () -> Unit = {},
     onClose: () -> Unit,
     isGridView: Boolean = false,
     onSetGridView: (Boolean) -> Unit = {},
@@ -376,6 +381,11 @@ fun LibraryScreen(
     onSetsSortSelected: (String) -> Unit = {},
     openSetsManagerSignal: Boolean = false,
     onConsumeOpenSetsManager: () -> Unit = {},
+    // Something outside (the home screen widget) wants to replace this screen:
+    // an unsaved set selection asks first, otherwise it goes ahead at once.
+    leaveRequested: Boolean = false,
+    onLeave: () -> Unit = {},
+    onStay: () -> Unit = {},
     // Pronunciation (device TTS) shown on each browse row/card.
     onSpeak: (String) -> Unit = {},
     ttsStatus: VoiceStatus = VoiceStatus.UNAVAILABLE,
@@ -405,6 +415,7 @@ fun LibraryScreen(
     var selectedTab by rememberSaveable { mutableIntStateOf(initialTab) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var showScopeSheet by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
 
     // ---- Practice-set editing state (overlay-local, transient) ----
     // Selection mode presents the FULL list for one tab+script (ignoring the
@@ -478,15 +489,20 @@ fun LibraryScreen(
         }
     }
 
-    fun cancelSelection() {
+    fun hasUnsavedPicks(): Boolean {
         val savedMembers = editingSetId?.let { id ->
             practiceSets.firstOrNull { it.id == id }?.members
         }
-        if (hasUnsavedSelection(selectedValues, savedMembers)) {
-            showDiscardPrompt = true
-        } else {
-            exitSelection()
-        }
+        return selectionMode && hasUnsavedSelection(selectedValues, savedMembers)
+    }
+
+    fun cancelSelection() {
+        if (hasUnsavedPicks()) showDiscardPrompt = true else exitSelection()
+    }
+
+    val askBeforeLeaving = leaveRequested && hasUnsavedPicks()
+    LaunchedEffect(leaveRequested, askBeforeLeaving) {
+        if (leaveRequested && !askBeforeLeaving) onLeave()
     }
 
     // When a set-launched quiz/flashcard closes, the ViewModel raises a one-shot
@@ -689,6 +705,19 @@ fun LibraryScreen(
                     else -> "Set name"
                 },
             )
+
+            // Above all three tabs, so they never move. Search takes its room.
+            if (!searching) {
+                val words = selectedTab == 1
+                TodaysTenRow(
+                    words = words,
+                    nothingPracticed = remember(words, scriptWords, scriptCharacters, scoreStats) {
+                        if (words) scriptWords.none { it.kana in scoreStats }
+                        else scriptCharacters.none { it.character in scoreStats }
+                    },
+                    onClick = onStartTodaysTen,
+                )
+            }
 
             // A full-width TabRow (equal thirds spanning the whole width) — a
             // ScrollableTabRow content-sizes its tabs and left-aligns them, so on
@@ -979,6 +1008,12 @@ fun LibraryScreen(
                     onSetKanjiHints = onSetKanjiHints,
                     appearance = appearance,
                     onSetAppearance = onSetAppearance,
+                    // Closed first: the learner leaves for the home screen, and
+                    // a restored Library would come back with the sheet open.
+                    onAddWidget = {
+                        showScopeSheet = false
+                        KanaWidget.add(context)
+                    },
                     brushInkColor = brushInkColor,
                     onSelectBrushColor = onSelectBrushColor,
                     brushInkColorDark = brushInkColorDark,
@@ -989,15 +1024,28 @@ fun LibraryScreen(
             }
         }
 
-        if (showDiscardPrompt) {
+        if (showDiscardPrompt || askBeforeLeaving) {
+            fun keepEditing() {
+                showDiscardPrompt = false
+                if (leaveRequested) onStay()
+            }
             AlertDialog(
-                onDismissRequest = { showDiscardPrompt = false },
+                onDismissRequest = ::keepEditing,
                 title = { Text("Discard selection?") },
                 confirmButton = {
-                    TextButton(onClick = { exitSelection() }) { Text("Discard") }
+                    TextButton(
+                        onClick = {
+                            if (leaveRequested) {
+                                onClearSave()
+                                onLeave()
+                            } else {
+                                exitSelection()
+                            }
+                        },
+                    ) { Text("Discard") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showDiscardPrompt = false }) { Text("Keep editing") }
+                    TextButton(onClick = ::keepEditing) { Text("Keep editing") }
                 },
             )
         }
@@ -1014,6 +1062,42 @@ fun LibraryScreen(
                 },
                 onDismiss = { showNameDialog = false; onClearSave() },
             )
+        }
+    }
+}
+
+/** The line under "Today's 10". */
+internal fun todaysTenHint(words: Boolean, nothingPracticed: Boolean): String {
+    val noun = if (words) "words" else "kana"
+    return if (nothingPracticed) "Start with your first 10 $noun" else "Your weakest and longest unpracticed $noun"
+}
+
+/** Starts the Today's 10 quiz with one tap. */
+@Composable
+private fun TodaysTenRow(words: Boolean, nothingPracticed: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)
+            .semantics { role = Role.Button },
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "Today's 10", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = todaysTenHint(words, nothingPracticed),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Icon(imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
         }
     }
 }
@@ -1281,6 +1365,7 @@ private fun ScopeSheetContent(
     onSetKanjiHints: (Boolean) -> Unit,
     appearance: AppearanceMode,
     onSetAppearance: (AppearanceMode) -> Unit,
+    onAddWidget: () -> Unit,
     brushInkColor: Int,
     onSelectBrushColor: (Int) -> Unit,
     brushInkColorDark: Int,
@@ -1565,6 +1650,28 @@ private fun ScopeSheetContent(
             selectedIndex = AppearanceMode.entries.indexOf(appearance),
             onSelect = { onSetAppearance(AppearanceMode.entries[it]) },
         )
+        val context = LocalContext.current
+        if (remember { KanaWidget.canAdd(context) }) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClick = onAddWidget),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = "Add home screen widget",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = "A new kana every day",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 
