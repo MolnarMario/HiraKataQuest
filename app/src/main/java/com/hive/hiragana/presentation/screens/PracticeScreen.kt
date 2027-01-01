@@ -59,6 +59,7 @@ import com.hive.hiragana.presentation.viewmodels.QuizStage
 import com.hive.hiragana.presentation.viewmodels.SessionPhase
 import com.hive.hiragana.domain.scoring.ScoringMode
 import com.hive.hiragana.drawing.canvas.CanvasState
+import com.hive.hiragana.drawing.replay.ReplayState
 import com.hive.hiragana.presentation.components.CharacterGuidePanel
 import com.hive.hiragana.presentation.components.CustomMnemonicStore
 import com.hive.hiragana.presentation.components.FreePracticeActionBar
@@ -328,6 +329,7 @@ fun PracticeScreen(
                     brushEffect = uiState.brushEffect,
                     characterForm = CharacterForm.HANDWRITTEN,
                     glyphStrokesFor = uiState::ghostStrokesFor,
+                    correctStrokesFor = uiState.deck::correctStrokes,
                     onReadingResult = viewModel::readingResult,
                     onMatchTap = { side, slot -> onMatchTried(viewModel.matchTap(side, slot)) },
                     onSetAnswerStyle = viewModel::setReadingAnswerStyle,
@@ -537,7 +539,7 @@ private val PracticeUiState.route: Route
 private const val ScreenFadeMillis = 150
 
 /** The chip strip below the writing squares. */
-private val FooterStripHeight = 44.dp
+internal val FooterStripHeight = 44.dp
 
 @Composable
 private fun PracticeContent(
@@ -548,6 +550,9 @@ private fun PracticeContent(
     val character = uiState.currentCharacter
     val activeWord = uiState.freeWord
     val view = LocalView.current
+    // One per sheet, so Again and Next end it at once.
+    val replay = remember(uiState.canvasClearKey) { ReplayState() }
+    val correctStrokes = if (uiState.freeSubmitted) uiState.deck.correctStrokes(uiState.canvasGlyphs) else null
 
     // Ink for the active theme (dark mode keeps its own ink; see PracticeScreen).
     val activeInkColor = Color(
@@ -602,10 +607,10 @@ private fun PracticeContent(
             // ever fills the strip, so it isn't reserved at all.
             val wordScores = uiState.lastWordScores
             val isWordSheet = uiState.canvasGlyphs.size > 1
-            // The footer strip below the writing square is only reserved when
-            // there is something to say there: a "Looks different in print"
-            // divergence, a memory hint ("How to remember"), or a word average
-            // after a scored word submit.
+            // The footer strip below the writing square is reserved when there
+            // is something to say there: a "Looks different in print"
+            // divergence or a memory hint ("How to remember"), and on every
+            // scored sheet, for a word's average and the replay's legend.
             val footerUnits = activeWord?.let(uiState::wordUnitCharacters)
                 ?: listOfNotNull(character)
             val hasDivergence = footerUnits.any {
@@ -677,7 +682,7 @@ private fun PracticeContent(
                 // average taking precedence). Reserved structurally so the
                 // chip can never overlap the square's border (it did when it
                 // floated on whatever margin was left).
-                footerHeight = if (hasFooterChip || (isWordSheet && scoredSheet)) {
+                footerHeight = if (hasFooterChip || scoredSheet) {
                     FooterStripHeight
                 } else {
                     0.dp
@@ -739,6 +744,7 @@ private fun PracticeContent(
                         }
                     }
                 },
+                replay = replay,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 14.dp),
@@ -779,6 +785,9 @@ private fun PracticeContent(
                 )
             },
             onRetry = viewModel::freeRetry,
+            onReplay = correctStrokes?.let { correct ->
+                { replay.start(canvasState, uiState.canvasGlyphs, correct) }
+            },
             onNext = viewModel::advanceToNextCharacter,
             modifier = Modifier
                 .fillMaxWidth()

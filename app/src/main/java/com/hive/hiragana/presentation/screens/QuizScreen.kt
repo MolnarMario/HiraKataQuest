@@ -73,6 +73,7 @@ import com.hive.hiragana.domain.audio.VoiceStatus
 import com.hive.hiragana.domain.matching.MatchSide
 import com.hive.hiragana.domain.model.CharacterForm
 import com.hive.hiragana.domain.model.HiraganaCharacter
+import com.hive.hiragana.domain.model.StrokeDefinition
 import com.hive.hiragana.domain.model.KanaAnswerMatch
 import com.hive.hiragana.domain.model.PracticeLayout
 import com.hive.hiragana.domain.model.PracticeSet
@@ -86,6 +87,7 @@ import com.hive.hiragana.domain.scoring.ScoringMode
 import com.hive.hiragana.domain.scoring.WordUnitScore
 import com.hive.hiragana.drawing.canvas.BrushEffect
 import com.hive.hiragana.drawing.canvas.CanvasState
+import com.hive.hiragana.drawing.replay.ReplayState
 import com.hive.hiragana.drawing.canvas.ONE_LINE_MAX
 import com.hive.hiragana.presentation.components.AnimatedStrokePreview
 import com.hive.hiragana.presentation.components.AnnounceVerdict
@@ -110,6 +112,7 @@ import com.hive.hiragana.presentation.components.SpecialKanaBadge
 import com.hive.hiragana.presentation.components.SpentOptionRows
 import com.hive.hiragana.presentation.components.StudyProgressBar
 import com.hive.hiragana.presentation.components.TitledPill
+import com.hive.hiragana.presentation.components.ReplayButton
 import com.hive.hiragana.presentation.components.TracingCanvas
 import com.hive.hiragana.presentation.components.WordAverageCard
 import com.hive.hiragana.presentation.components.WordCoachingList
@@ -192,6 +195,7 @@ fun QuizScreen(
     // (the quiz reveals the ghost only after Submit); PRINTED keeps the font.
     characterForm: CharacterForm = CharacterForm.PRINTED,
     glyphStrokesFor: (List<String>) -> List<List<String>> = { emptyList() },
+    correctStrokesFor: (List<String>) -> List<List<StrokeDefinition>>? = { null },
     // Reading-quiz callbacks (ignored by writing quizzes).
     onReadingResult: (Boolean) -> Unit = {},
     onMatchTap: (MatchSide, Int) -> Unit = { _, _ -> },
@@ -287,6 +291,7 @@ fun QuizScreen(
                     brushEffect = brushEffect,
                     characterForm = characterForm,
                     glyphStrokesFor = glyphStrokesFor,
+                    correctStrokesFor = correctStrokesFor,
                     unitCharactersFor = unitCharactersFor,
                     mnemonicsEnabled = mnemonicsEnabled,
                     kanjiHintsEnabled = kanjiHintsEnabled,
@@ -1551,6 +1556,7 @@ private fun QuizRunning(
     brushEffect: BrushEffect = BrushEffect.BRUSH,
     characterForm: CharacterForm = CharacterForm.PRINTED,
     glyphStrokesFor: (List<String>) -> List<List<String>> = { emptyList() },
+    correctStrokesFor: (List<String>) -> List<List<StrokeDefinition>>? = { null },
     unitCharactersFor: (String) -> List<HiraganaCharacter> = { emptyList() },
     mnemonicsEnabled: Boolean = true,
     kanjiHintsEnabled: Boolean = false,
@@ -1569,6 +1575,9 @@ private fun QuizRunning(
     // A one-kana word (め) has one square like a character, so it gets the
     // character's feedback card instead of the word layout.
     val isWord = current.glyphs.size > 1
+    // One per submitted sheet, so Next ends it at once.
+    val replay = remember(quiz.runId, quiz.index, quiz.submitted) { ReplayState() }
+    val correctStrokes = if (quiz.submitted) correctStrokesFor(current.glyphs) else null
 
     // On reveal the right column shows the answer's stroke-order ANIMATION (the
     // same demo free practice uses). Resolve its units up front so the header
@@ -1805,7 +1814,8 @@ private fun QuizRunning(
                 } else {
                     null
                 },
-                footerHeight = if (isWord) 44.dp else 0.dp,
+                // Also for a single kana: the replay's legend goes there.
+                footerHeight = FooterStripHeight,
                 footer = {
                     if (quiz.submitted && lastWordScores != null) {
                         if (lastWordAverage == null) {
@@ -1820,6 +1830,7 @@ private fun QuizRunning(
                         }
                     }
                 },
+                replay = replay,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 14.dp),
@@ -1828,7 +1839,8 @@ private fun QuizRunning(
 
         // No self-grade — handwriting is auto-scored. Submit scores + reveals the
         // guide strokes; Next advances (feedback clears). Exit (confirmed) · Undo ·
-        // Clear · Submit/Next. There is deliberately no Back to a previous item:
+        // Clear · Submit, then Exit · Replay · Next. There is deliberately no Back
+        // to a previous item:
         // the quiz moves forward only, and Undo instead reverts the last stroke.
         val hasInk = canvasState.hasInk
         Row(
@@ -1847,24 +1859,32 @@ private fun QuizRunning(
             ) {
                 Text("Exit")
             }
-            // Undo reverts just the latest committed stroke, so a slip on a
-            // many-stroke character or word doesn't force a full Clear. Only
-            // meaningful while writing (before Submit) with ink to remove.
-            OutlinedButton(
-                onClick = { canvasState.undoLastStroke() },
-                enabled = canvasState.canUndo && !quiz.submitted,
-                contentPadding = compact,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("Undo")
-            }
-            OutlinedButton(
-                onClick = { canvasState.clear() },
-                enabled = hasInk && !quiz.submitted,
-                contentPadding = compact,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("Clear")
+            if (correctStrokes != null) {
+                ReplayButton(
+                    onClick = { replay.start(canvasState, current.glyphs, correctStrokes) },
+                    contentPadding = compact,
+                    modifier = Modifier.weight(2f),
+                )
+            } else {
+                // Undo reverts just the latest committed stroke, so a slip on a
+                // many-stroke character or word doesn't force a full Clear. Only
+                // meaningful while writing (before Submit) with ink to remove.
+                OutlinedButton(
+                    onClick = { canvasState.undoLastStroke() },
+                    enabled = canvasState.canUndo && !quiz.submitted,
+                    contentPadding = compact,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Undo")
+                }
+                OutlinedButton(
+                    onClick = { canvasState.clear() },
+                    enabled = hasInk && !quiz.submitted,
+                    contentPadding = compact,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Clear")
+                }
             }
             Button(
                 onClick = {

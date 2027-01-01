@@ -27,6 +27,8 @@ data class KanaColors(
     val gridGuide: Color,
     val diagramStroke: Color,
     val defaultInk: Color,
+    /** The parts of a replayed stroke that drifted from the correct one. */
+    val drift: Color,
     val isDark: Boolean,
 )
 
@@ -37,6 +39,7 @@ val LightKanaColors = KanaColors(
     gridGuide = GridGuide,
     diagramStroke = DiagramStroke,
     defaultInk = InkBlack,
+    drift = DriftOrange,
     isDark = false,
 )
 
@@ -47,6 +50,7 @@ val DarkKanaColors = KanaColors(
     gridGuide = NightGridGuide,
     diagramStroke = NightDiagramStroke,
     defaultInk = InkChalk,
+    drift = NightDriftOrange,
     isDark = true,
 )
 

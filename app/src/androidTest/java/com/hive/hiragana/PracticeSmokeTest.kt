@@ -10,6 +10,7 @@ import com.hive.hiragana.domain.model.AppMode
 import com.hive.hiragana.domain.model.AppearanceMode
 import com.hive.hiragana.domain.model.PracticeSetType
 import com.hive.hiragana.domain.model.Script
+import com.hive.hiragana.domain.scoring.ScoringMode
 import com.hive.hiragana.presentation.components.matchTileTag
 import com.hive.hiragana.presentation.viewmodels.*
 import org.junit.Assert.*
@@ -221,6 +222,72 @@ class PracticeSmokeTest {
         ui.onNodeWithText("Quiz complete").assertIsDisplayed()
         ui.waitUntil(5_000) { vm.uiState.value.quiz!!.pending.isEmpty() }
         ui.onNodeWithText(vm.uiState.value.quiz!!.results.getValue(key).toString()).assertExists()
+    }
+
+    @Test
+    fun replayEndsWithNextAndIsGoneAfterRecreation() {
+        ui.runOnIdle {
+            vm.setAppMode(AppMode.WRITING)
+            vm.setActiveScript(Script.HIRAGANA)
+            vm.practiceCharacter(vm.uiState.value.characters.first { it.character == "い" })
+        }
+        fun writeAndSubmit() {
+            ui.onNodeWithTag("writing-area").performTouchInput { swipe(center, center + Offset(40f, 60f)) }
+            ui.onNodeWithText("Replay").assertDoesNotExist()
+            ui.onNodeWithText("Submit").performClick()
+            ui.waitUntil(5_000) { vm.uiState.value.lastScore != null }
+        }
+        writeAndSubmit()
+        ui.onNodeWithText("Drifted").assertDoesNotExist()
+        // Played to its end, the picture and its legend stay.
+        ui.onNodeWithContentDescription("Replay my writing").performClick()
+        ui.waitForIdle()
+        for (label in listOf("Correct", "Yours", "Drifted")) ui.onNodeWithText(label).assertIsDisplayed()
+        ui.activityRule.scenario.recreate()
+        ui.onNodeWithText("Drifted").assertDoesNotExist()
+        ui.onNodeWithText("Again").assertIsDisplayed()
+
+        ui.mainClock.autoAdvance = false
+        ui.onNodeWithText("Replay").performClick()
+        ui.mainClock.advanceTimeBy(900)
+        ui.onNodeWithText("Drifted").assertIsDisplayed()
+        ui.onNodeWithText("Next").performClick()
+        ui.mainClock.autoAdvance = true
+        ui.waitUntil(5_000) { !vm.uiState.value.freeSubmitted }
+        ui.onNodeWithText("Drifted").assertDoesNotExist()
+        ui.onNodeWithText("Skip").assertIsDisplayed()
+    }
+
+    @Test
+    fun replayInTheWritingQuizWorksWithScoringOff() {
+        val mode = vm.uiState.value.scoringMode
+        ui.runOnIdle {
+            vm.setAppMode(AppMode.WRITING)
+            vm.setScoringMode(ScoringMode.OFF)
+            vm.openQuiz()
+            vm.setQuizCount(2)
+            vm.startQuiz()
+        }
+        val area = ui.onNodeWithTag("writing-area")
+        val before = area.fetchSemanticsNode().boundsInRoot
+        area.performTouchInput { swipe(center, center + Offset(40f, 60f)) }
+        ui.onNodeWithText("Undo").assertIsDisplayed()
+        ui.onNodeWithText("Submit").performClick()
+        ui.onNodeWithText("Undo").assertDoesNotExist()
+        ui.mainClock.autoAdvance = false
+        ui.onNodeWithText("Replay").performClick()
+        ui.mainClock.advanceTimeBy(900)
+        ui.onNodeWithText("Drifted").assertIsDisplayed()
+        assertEquals(before, area.fetchSemanticsNode().boundsInRoot)
+        ui.onNodeWithText("Next").performClick()
+        ui.mainClock.autoAdvance = true
+        ui.waitUntil(5_000) { vm.uiState.value.quiz!!.index == 1 }
+        ui.onNodeWithText("Drifted").assertDoesNotExist()
+        ui.onNodeWithText("Undo").assertIsDisplayed()
+        ui.runOnIdle {
+            vm.closeQuiz()
+            vm.setScoringMode(mode)
+        }
     }
 
     @Test
